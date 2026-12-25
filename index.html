@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#070a18" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>MIDNIGHT APEX 3D</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="stylesheet" href="src/style.css" />
+</head>
+<body>
+  <div id="game-root">
+    <!-- Three.js WebGL canvas mounts here -->
+    <div id="canvas-wrap"></div>
+
+    <!-- Screen VFX overlays -->
+    <div id="speed-lines" aria-hidden="true"></div>
+    <div id="damage-flash" aria-hidden="true"></div>
+    <div id="nitro-vignette" aria-hidden="true"></div>
+
+    <!-- ==================== GARAGE / TITLE OVERLAY ==================== -->
+    <div id="garage-ui" class="overlay active">
+      <header class="garage-top">
+        <div class="brand">
+          <div class="brand-main">MIDNIGHT <span>APEX</span></div>
+          <div class="brand-tag">SHUTO 3D</div>
+        </div>
+        <div class="top-actions">
+          <div class="credits-pill" id="garage-credits" title="Credits">0 CR</div>
+          <button class="icon-btn" id="btn-theme-quick" title="Switch Time of Day" aria-label="Theme">🌙</button>
+          <button class="icon-btn" id="btn-mute-garage" title="Mute Audio" aria-label="Mute">🔊</button>
+          <button class="icon-btn" id="btn-settings" title="Settings" aria-label="Settings">⚙️</button>
+          <button class="icon-btn" id="btn-fullscreen" title="Fullscreen" aria-label="Fullscreen">⛶</button>
+        </div>
+      </header>
+
+      <!-- Floating Car Info badge (top-left under brand) -->
+      <div class="car-info-card">
+        <div class="car-badge" id="car-badge">ITALIAN V12</div>
+        <h1 class="car-title" id="car-title">VELOCE V12</h1>
+        <p class="car-sub" id="car-sub">Wedge Hypercar · 6.5L NA V12</p>
+        <div class="stat-grid">
+          <div class="stat-row"><span>SPD</span><div class="bar"><i id="stat-speed"></i></div><b id="stat-speed-val">98</b></div>
+          <div class="stat-row"><span>ACC</span><div class="bar"><i id="stat-accel"></i></div><b id="stat-accel-val">94</b></div>
+          <div class="stat-row"><span>HND</span><div class="bar"><i id="stat-handling"></i></div><b id="stat-handling-val">91</b></div>
+          <div class="stat-row"><span>NOS</span><div class="bar"><i id="stat-nitro"></i></div><b id="stat-nitro-val">88</b></div>
+        </div>
+      </div>
+
+      <div class="drag-hint" id="drag-hint">↻ Drag to orbit car</div>
+
+      <!-- Compact bottom customization & launch dock -->
+      <div class="garage-dock">
+        <div class="dock-tabs">
+          <button class="tab-btn active" data-tab="cars">CARS</button>
+          <button class="tab-btn" data-tab="style">STYLE</button>
+          <button class="tab-btn" data-tab="tune">TUNE</button>
+          <button class="tab-btn" data-tab="mode">MODE</button>
+        </div>
+
+        <div class="dock-body">
+          <!-- CARS TAB -->
+          <div class="tab-panel active" id="panel-cars">
+            <div class="car-strip" id="car-strip"></div>
+          </div>
+
+          <!-- STYLE TAB -->
+          <div class="tab-panel" id="panel-style">
+            <div class="style-row">
+              <span class="lbl">PAINT</span>
+              <div class="swatches" id="paint-swatches"></div>
+            </div>
+            <div class="style-row">
+              <span class="lbl">GLOW</span>
+              <div class="swatches" id="glow-swatches"></div>
+            </div>
+            <div class="style-row">
+              <span class="lbl">RIMS</span>
+              <div class="chip-row" id="rim-chips"></div>
+              <label class="glb-btn" title="Load your own .GLB 3D car model">
+                + .GLB
+                <input type="file" id="glb-input" accept=".glb,.gltf" hidden />
+              </label>
+            </div>
+          </div>
+
+          <!-- TUNE TAB -->
+          <div class="tab-panel" id="panel-tune">
+            <div class="tune-grid" id="tune-grid"></div>
+          </div>
+
+          <!-- MODE TAB -->
+          <div class="tab-panel" id="panel-mode">
+            <div class="mode-row" id="mode-cards"></div>
+            <div class="theme-row" id="theme-chips"></div>
+          </div>
+        </div>
+
+        <div class="dock-cta">
+          <button class="race-btn" id="btn-race">
+            <span class="race-btn-sub" id="race-mode-label">HIGHWAY RUSH</span>
+            <span class="race-btn-main">RACE NOW ▶</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== IN-RACE HUD ==================== -->
+    <div id="race-ui" class="overlay">
+      <div class="hud-top">
+        <div class="hud-left">
+          <div class="hud-stat">
+            <span class="hl">SCORE</span>
+            <strong id="hud-score">0</strong>
+          </div>
+          <div class="hud-stat">
+            <span class="hl">DIST</span>
+            <strong id="hud-dist">0.00 km</strong>
+          </div>
+          <div class="hud-lives" id="hud-lives" aria-label="Lives">
+            <span class="life active"></span>
+            <span class="life active"></span>
+            <span class="life active"></span>
+          </div>
+        </div>
+
+        <div class="hud-center">
+          <div class="duel-bar" id="duel-bar" hidden>
+            <div class="duel-meta">
+              <span id="duel-gap" class="duel-gap">+0m</span>
+              <span id="duel-time" class="duel-time">00.0s</span>
+            </div>
+            <div class="duel-track">
+              <div class="duel-fill" id="duel-player-fill"></div>
+              <i class="duel-dot rival" id="duel-rival-dot"></i>
+              <i class="duel-dot player" id="duel-player-dot"></i>
+            </div>
+          </div>
+          <div class="combo-pill" id="combo-pill" hidden>x1 COMBO</div>
+        </div>
+
+        <div class="hud-right">
+          <button class="hud-icon" id="btn-cam" title="Camera View (C)" aria-label="Camera">🎥</button>
+          <button class="hud-icon" id="btn-mute-race" title="Mute (M)" aria-label="Mute">🔊</button>
+          <button class="hud-icon" id="btn-pause" title="Pause (P)" aria-label="Pause">⏸</button>
+        </div>
+      </div>
+
+      <!-- Callout popups (Near miss, camera switch, countdown) -->
+      <div id="countdown-banner" class="countdown-banner" hidden>3</div>
+      <div id="popup-toast" class="popup-toast" hidden></div>
+
+      <!-- Digital + Arc SVG Speedometer Cluster -->
+      <div class="speed-cluster" id="speed-cluster">
+        <svg viewBox="0 0 180 112" class="rpm-svg" aria-hidden="true">
+          <path d="M 18 98 A 74 74 0 1 1 162 98" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="10" stroke-linecap="round" />
+          <path id="rpm-arc" d="M 18 98 A 74 74 0 1 1 162 98" fill="none" stroke="#00f0ff" stroke-width="10" stroke-linecap="round" stroke-dasharray="282" stroke-dashoffset="282" />
+        </svg>
+        <div class="speed-inner">
+          <div class="gear-badge" id="hud-gear">1</div>
+          <div class="speed-num" id="hud-speed">0</div>
+          <div class="speed-unit">KM/H</div>
+        </div>
+        <div class="nos-bar-wrap">
+          <span class="nos-lbl">NOS</span>
+          <div class="nos-track"><i id="hud-nitro-fill"></i></div>
+        </div>
+      </div>
+
+      <!-- Desktop key hint -->
+      <div class="key-hint" id="key-hint">WASD / Arrows · Space Nitro · C Cam · P Pause</div>
+
+      <!-- Touch Controls (Mobile / Redmi 13C) -->
+      <div class="touch-controls" id="touch-controls">
+        <div class="touch-left" id="touch-steer-buttons">
+          <button class="t-btn steer" id="btn-left" aria-label="Steer Left">◀</button>
+          <button class="t-btn steer" id="btn-right" aria-label="Steer Right">▶</button>
+        </div>
+        <div class="touch-slider-wrap" id="touch-steer-slider" hidden>
+          <div class="slider-track">
+            <div class="slider-knob" id="slider-knob"></div>
+          </div>
+          <span>DRAG STEER</span>
+        </div>
+        <div class="touch-right">
+          <button class="t-btn nitro" id="btn-nitro" aria-label="Nitro">NOS</button>
+          <div class="pedal-row">
+            <button class="t-btn brake" id="btn-brake" aria-label="Brake">BRK</button>
+            <button class="t-btn gas" id="btn-gas" aria-label="Gas">GAS</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== SETTINGS MODAL ==================== -->
+    <div id="settings-modal" class="modal" hidden>
+      <div class="modal-card">
+        <h2>SETTINGS</h2>
+        <div class="set-row">
+          <label>Graphics Quality</label>
+          <div class="seg" id="set-quality">
+            <button data-val="auto">AUTO</button>
+            <button data-val="low">LOW</button>
+            <button data-val="med">MED</button>
+            <button data-val="high">HIGH</button>
+          </div>
+        </div>
+        <div class="set-row">
+          <label>Touch Steering</label>
+          <div class="seg" id="set-control">
+            <button data-val="buttons">BTNS</button>
+            <button data-val="slider">SLIDER</button>
+            <button data-val="tilt">TILT</button>
+          </div>
+        </div>
+        <div class="set-row">
+          <label>Auto-Accelerate</label>
+          <button class="toggle-btn" id="set-autogas">OFF</button>
+        </div>
+        <div class="set-row">
+          <label>Show Touch Buttons</label>
+          <button class="toggle-btn" id="set-showtouch">AUTO</button>
+        </div>
+        <div class="modal-actions">
+          <button class="btn-primary" id="btn-close-settings">DONE</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== PAUSE MODAL ==================== -->
+    <div id="pause-modal" class="modal" hidden>
+      <div class="modal-card">
+        <h2>PAUSED</h2>
+        <div class="modal-actions vertical">
+          <button class="btn-primary" id="btn-resume">RESUME ▶</button>
+          <button class="btn-sec" id="btn-restart-pause">RESTART</button>
+          <button class="btn-sec" id="btn-garage-pause">GARAGE</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== RESULT MODAL ==================== -->
+    <div id="result-modal" class="modal" hidden>
+      <div class="modal-card result-card">
+        <div class="result-badge" id="result-badge" hidden>NEW BEST</div>
+        <h2 id="result-title">RUN COMPLETE</h2>
+        <p class="result-sub" id="result-sub">Tokyo Bay Highway</p>
+        <div class="result-grid">
+          <div class="rg-item"><span>SCORE</span><strong id="res-score">0</strong></div>
+          <div class="rg-item"><span>DIST</span><strong id="res-dist">0 km</strong></div>
+          <div class="rg-item"><span>TOP SPD</span><strong id="res-speed">0 km/h</strong></div>
+          <div class="rg-item"><span>NEAR MISS</span><strong id="res-near">0</strong></div>
+        </div>
+        <div class="res-reward" id="res-reward">+0 CR</div>
+        <div class="modal-actions">
+          <button class="btn-sec" id="btn-garage-res">GARAGE</button>
+          <button class="btn-primary" id="btn-replay">RACE AGAIN ▶</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
