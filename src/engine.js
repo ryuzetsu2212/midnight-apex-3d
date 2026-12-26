@@ -1,4 +1,6 @@
-// Core 3D game engine: renderer, lights, physics, camera rig, traffic AI, rival AI, sparks & smoke
+// Core 3D Asphalt-9-Grade Game Engine:
+// Clearcoat rendering, curved road & tunnels, Jump Ramps + Airtime Physics, Nitro Pickups,
+// Purple SHOCKWAVE (with traffic Knockdown!), Glowing Taillight Speed Trails, Rival Duel AI & Sparks!
 
 import * as THREE from 'three';
 import {
@@ -9,10 +11,10 @@ import {
   TRAFFIC_TYPES,
 } from './config.js';
 import { createPlayerCar, createTrafficVehicle, getSharedGlowTextures } from './cars.js';
-import { HighwayWorld, getCurvatureAt } from './track.js';
-import { createEnvironmentMap } from './textures.js';
+import { HighwayWorld, getCurvatureAt, isInsideTunnel } from './track.js';
+import { createEnvironmentMap, createRampTexture } from './textures.js';
 
-const DUEL_DISTANCE = 3500; // meters (3.5 km sprint!)
+const DUEL_DISTANCE = 3500;
 
 function weightedTrafficType() {
   const sum = TRAFFIC_TYPES.reduce((a, b) => a + b.weight, 0);
@@ -29,7 +31,6 @@ export class GameEngine {
     this.container = container;
     this.cb = callbacks;
 
-    // Renderer tuned specifically for Mali-G52 / Redmi 13C 60 FPS!
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
       powerPreference: 'high-performance',
@@ -37,63 +38,66 @@ export class GameEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.15;
-    this.renderer.shadowMap.enabled = false; // Contact shadows + PMREM = zero acne & blazing speed
+    this.renderer.toneMappingExposure = 1.18;
+    this.renderer.shadowMap.enabled = false;
     this.container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(62, 16 / 9, 0.25, 650);
+    this.camera = new THREE.PerspectiveCamera(62, 16 / 9, 0.25, 700);
 
-    // Three-point + hemisphere automotive lighting rig
-    this.hemi = new THREE.HemisphereLight('#4f72d9', '#1a1228', 0.9);
+    // Rich 3-point + hemisphere motorsport lighting
+    this.hemi = new THREE.HemisphereLight('#5882f0', '#1b112c', 1.0);
     this.scene.add(this.hemi);
 
-    this.ambient = new THREE.AmbientLight('#6d83c7', 0.95);
+    this.ambient = new THREE.AmbientLight('#7b92db', 0.95);
     this.scene.add(this.ambient);
 
-    this.sun = new THREE.DirectionalLight('#9dbdff', 1.45);
-    this.sun.position.set(30, 55, -80);
+    this.sun = new THREE.DirectionalLight('#a8c8ff', 1.65);
+    this.sun.position.set(30, 58, -80);
     this.scene.add(this.sun);
 
-    this.rim = new THREE.DirectionalLight('#ff3ca6', 1.1);
+    this.rim = new THREE.DirectionalLight('#ff2ca8', 1.35);
     this.rim.position.set(-35, 18, 40);
     this.scene.add(this.rim);
 
     this.envMapCache = {};
     this.world = new HighwayWorld(this.scene);
 
-    // Dynamic player, rival & traffic
     this.playerCar = null;
     this.customPlayerCar = null;
     this.rivalCar = null;
+
     this.trafficPool = [];
     this.activeTraffic = [];
+    this.knockedTraffic = []; // flying knockdown wrecks!
     this.trafficGroup = new THREE.Group();
     this.scene.add(this.trafficGroup);
 
-    // Lightweight particle pool (tire smoke + collision/scrape sparks!)
-    this._initParticles();
+    // Asphalt 9 Ramps & Nitro Bottles
+    this.propsGroup = new THREE.Group();
+    this.scene.add(this.propsGroup);
+    this.ramps = [];
+    this.bottles = [];
+    this._initRampsAndBottles();
 
-    // State
-    this.state = 'garage'; // 'garage' | 'countdown' | 'racing' | 'paused' | 'gameover' | 'victory'
-    this.mode = 'rush';    // 'rush' | 'duel' | 'cruise'
+    // Shockwave 3D expanding energy ring + Taillight speed trails + Sparks/Smoke
+    this._initVfx();
+
+    this.state = 'garage';
+    this.mode = 'rush';
     this.themeId = 'night';
     this.quality = 'auto';
     this.adaptiveDpr = 1.25;
     this.fpsSamples = [];
-    this.camMode = 0; // 0: Chase Near, 1: Chase Far, 2: Hood, 3: Bumper
+    this.camMode = 0;
 
-    // Garage orbit camera
-    this.garageYaw = 0.68;
-    this.garagePitch = 0.22;
-    this.garageDist = 6.2;
-    this.garageTargetYaw = 0.68;
+    this.garageYaw = 2.42;
+    this.garagePitch = 0.21;
+    this.garageDist = 5.95;
+    this.garageTargetYaw = 2.42;
     this.garageAutoSpin = true;
 
-    // Input state
     this.input = { gas: 0, brake: 0, steer: 0, nitro: false, autoGas: false };
-
-    // Race physics state
     this.time = 0;
     this.resetRunState();
     this.applyTheme('night');
@@ -101,18 +105,128 @@ export class GameEngine {
     this.resize();
   }
 
-  _initParticles() {
+  _initRampsAndBottles() {
+    const rampTex = createRampTexture();
+    const rampMat = new THREE.MeshBasicMaterial({ map: rampTex, side: THREE.DoubleSide });
+    const rampSideMat = new THREE.MeshStandardMaterial({ color: '#0c2340', metalness: 0.7, roughness: 0.3 });
+    const edgeMat = new THREE.MeshBasicMaterial({ color: '#00f2ff' });
+
+    // Create reusable sleek wedge jump ramps (width 3.2m, length 11.5m, height 2.0m)
+    const makeRampMesh = () => {
+      const g = new THREE.Group();
+      const shape = new THREE.Shape();
+      shape.moveTo(0, 0);
+      shape.lineTo(11.5, 0);
+      shape.lineTo(11.5, 2.05);
+      shape.closePath();
+      const sideGeo = new THREE.ExtrudeGeometry(shape, { depth: 3.1, bevelEnabled: false });
+      // Rotate so ramp rises along -Z (forward direction!)
+      sideGeo.rotateY(Math.PI / 2);
+      sideGeo.translate(-1.55, 0, 5.75);
+      const body = new THREE.Mesh(sideGeo, rampSideMat);
+
+      // Sloped glowing chevron deck surface facing upward/back toward driver
+      const slopeLen = Math.hypot(11.5, 2.05);
+      const slopeAng = Math.atan2(2.05, 11.5);
+      const deck = new THREE.Mesh(new THREE.PlaneGeometry(3.12, slopeLen), rampMat);
+      deck.position.set(0, 1.04, 0);
+      deck.rotation.x = -Math.PI / 2 + slopeAng;
+
+      // Glowing top launch lip bar
+      const lip = new THREE.Mesh(new THREE.BoxGeometry(3.18, 0.14, 0.14), edgeMat);
+      lip.position.set(0, 2.05, -5.75);
+
+      g.add(body, deck, lip);
+      g.visible = false;
+      this.propsGroup.add(g);
+      return g;
+    };
+
+    for (let i = 0; i < 3; i++) {
+      this.ramps.push({ mesh: makeRampMesh(), s: -999, x: 0, triggered: false });
+    }
+
+    // Create reusable rotating Asphalt 9 Nitro Bottles (Blue & Gold!)
+    const glows = getSharedGlowTextures();
+    const blueMat = new THREE.MeshStandardMaterial({ color: '#00d4ff', emissive: '#0099ff', emissiveIntensity: 0.9, metalness: 0.5, roughness: 0.2 });
+    const goldMat = new THREE.MeshStandardMaterial({ color: '#ffd000', emissive: '#ff8800', emissiveIntensity: 0.95, metalness: 0.7, roughness: 0.15 });
+    const capMat = new THREE.MeshStandardMaterial({ color: '#eef4ff', metalness: 0.9, roughness: 0.2 });
+    const bodyGeo = new THREE.CylinderGeometry(0.28, 0.28, 0.96, 12);
+    const neckGeo = new THREE.CylinderGeometry(0.14, 0.24, 0.24, 10);
+
+    for (let i = 0; i < 8; i++) {
+      const gold = i % 3 === 0;
+      const g = new THREE.Group();
+      const cyl = new THREE.Mesh(bodyGeo, gold ? goldMat : blueMat);
+      const neck = new THREE.Mesh(neckGeo, capMat);
+      neck.position.y = 0.58;
+      const halo = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: glows.white,
+          color: gold ? '#ffcc33' : '#00eeff',
+          transparent: true,
+          opacity: 0.82,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      halo.scale.set(2.3, 2.3, 1);
+      g.add(cyl, neck, halo);
+      g.visible = false;
+      this.propsGroup.add(g);
+      this.bottles.push({ mesh: g, gold, s: -999, x: 0, collected: true });
+    }
+  }
+
+  _initVfx() {
     const tex = getSharedGlowTextures().white;
-    this.maxSparks = 38;
+
+    // 1. Expanding 3D Purple Shockwave Ring around car!
+    this.shockwaveMesh = new THREE.Mesh(
+      new THREE.TorusGeometry(1.6, 0.16, 10, 32),
+      new THREE.MeshBasicMaterial({
+        color: '#e040ff',
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.shockwaveMesh.visible = false;
+    this.scene.add(this.shockwaveMesh);
+    this.shockwaveRingT = 0;
+
+    // 2. Glowing Taillight Speed Ribbons (2 sleek additive light streaks behind rear lights!)
+    this.tailTrails = [];
+    const trailGeo = new THREE.PlaneGeometry(0.22, 6.2);
+    trailGeo.rotateX(-Math.PI / 2);
+    for (let i = 0; i < 2; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        map: tex,
+        color: '#ff1f3a',
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const m = new THREE.Mesh(trailGeo, mat);
+      m.visible = false;
+      this.scene.add(m);
+      this.tailTrails.push(m);
+    }
+
+    // 3. Sparks & Smoke Pools
     this.sparks = [];
+    this.smoke = [];
     this.sparkGroup = new THREE.Group();
     this.scene.add(this.sparkGroup);
 
-    for (let i = 0; i < this.maxSparks; i++) {
+    for (let i = 0; i < 46; i++) {
       const sp = new THREE.Sprite(
         new THREE.SpriteMaterial({
           map: tex,
-          color: '#ffcf5c',
+          color: '#ffd25a',
           transparent: true,
           opacity: 0,
           blending: THREE.AdditiveBlending,
@@ -124,9 +238,7 @@ export class GameEngine {
       this.sparks.push({ sprite: sp, life: 0, maxLife: 0.4, vx: 0, vy: 0, vz: 0 });
     }
 
-    this.maxSmoke = 24;
-    this.smoke = [];
-    for (let i = 0; i < this.maxSmoke; i++) {
+    for (let i = 0; i < 24; i++) {
       const sp = new THREE.Sprite(
         new THREE.SpriteMaterial({
           map: tex,
@@ -142,17 +254,15 @@ export class GameEngine {
     }
   }
 
-  _spawnSpark(x, y, z, vx, vy, vz, color = '#ffcf5c') {
+  _spawnSpark(x, y, z, vx, vy, vz, color = '#ffd25a') {
     const p = this.sparks.find((s) => s.life <= 0);
     if (!p) return;
-    p.life = 0.25 + Math.random() * 0.22;
+    p.life = 0.28 + Math.random() * 0.24;
     p.maxLife = p.life;
-    p.vx = vx;
-    p.vy = vy;
-    p.vz = vz;
+    p.vx = vx; p.vy = vy; p.vz = vz;
     p.sprite.position.set(x, y, z);
     p.sprite.material.color.set(color);
-    p.sprite.scale.set(0.32, 0.32, 1);
+    p.sprite.scale.set(0.36, 0.36, 1);
     p.sprite.visible = true;
   }
 
@@ -161,11 +271,9 @@ export class GameEngine {
     if (!p) return;
     p.life = 0.38 + Math.random() * 0.26;
     p.maxLife = p.life;
-    p.vx = vx;
-    p.vy = vy;
-    p.vz = vz;
+    p.vx = vx; p.vy = vy; p.vz = vz;
     p.sprite.position.set(x, y, z);
-    p.sprite.scale.set(0.55, 0.55, 1);
+    p.sprite.scale.set(0.58, 0.58, 1);
     p.sprite.visible = true;
   }
 
@@ -173,31 +281,34 @@ export class GameEngine {
     for (const s of this.sparks) {
       if (s.life <= 0) continue;
       s.life -= dt;
-      if (s.life <= 0) {
-        s.sprite.visible = false;
-        continue;
-      }
+      if (s.life <= 0) { s.sprite.visible = false; continue; }
       s.vy -= 14 * dt;
       s.sprite.position.x += s.vx * dt;
       s.sprite.position.y += s.vy * dt;
       s.sprite.position.z += (s.vz + this.speedMs * 0.35) * dt;
       const t = s.life / s.maxLife;
       s.sprite.material.opacity = t;
-      s.sprite.scale.setScalar(0.18 + t * 0.28);
+      s.sprite.scale.setScalar(0.18 + t * 0.32);
     }
     for (const s of this.smoke) {
       if (s.life <= 0) continue;
       s.life -= dt;
-      if (s.life <= 0) {
-        s.sprite.visible = false;
-        continue;
-      }
+      if (s.life <= 0) { s.sprite.visible = false; continue; }
       s.sprite.position.x += s.vx * dt;
       s.sprite.position.y += s.vy * dt;
       s.sprite.position.z += (s.vz + this.speedMs * 0.65) * dt;
       const t = s.life / s.maxLife;
-      s.sprite.material.opacity = t * 0.38;
-      s.sprite.scale.setScalar(0.55 + (1 - t) * 1.45);
+      s.sprite.material.opacity = t * 0.36;
+      s.sprite.scale.setScalar(0.55 + (1 - t) * 1.5);
+    }
+    // Expanding Shockwave energy pulse ring!
+    if (this.shockwaveRingT > 0) {
+      this.shockwaveRingT = Math.max(0, this.shockwaveRingT - dt * 1.9);
+      const prog = 1 - this.shockwaveRingT;
+      this.shockwaveMesh.visible = this.shockwaveRingT > 0;
+      this.shockwaveMesh.position.set(this.playerX, this.playerY + 0.7, 0.6);
+      this.shockwaveMesh.scale.setScalar(0.7 + prog * 4.2);
+      this.shockwaveMesh.material.opacity = this.shockwaveRingT * 0.88;
     }
   }
 
@@ -231,14 +342,10 @@ export class GameEngine {
   setQuality(q) {
     this.quality = q;
     const native = window.devicePixelRatio || 1;
-    if (q === 'low') {
-      this.renderer.setPixelRatio(1.0);
-    } else if (q === 'med') {
-      this.renderer.setPixelRatio(Math.min(native, 1.25));
-    } else if (q === 'high') {
-      this.renderer.setPixelRatio(Math.min(native, 1.75));
-    } else {
-      // Auto starts crisp at 1.25x and dynamically adjusts on low-FPS mobile GPUs
+    if (q === 'low') this.renderer.setPixelRatio(1.0);
+    else if (q === 'med') this.renderer.setPixelRatio(Math.min(native, 1.25));
+    else if (q === 'high') this.renderer.setPixelRatio(Math.min(native, 1.75));
+    else {
       this.adaptiveDpr = Math.min(native, 1.35);
       this.renderer.setPixelRatio(this.adaptiveDpr);
     }
@@ -253,18 +360,13 @@ export class GameEngine {
     this.renderer.domElement.style.height = `${h}px`;
     const aspect = w / h;
     this.camera.aspect = aspect;
-    // Widen vertical FOV nicely on narrow portrait phones (Redmi 13C portrait!) so lanes stay visible!
-    this.baseFov = aspect < 1.0 ? Math.min(82, 62 / Math.pow(aspect, 0.36)) : 60;
+    this.baseFov = aspect < 1.0 ? Math.min(82, 62 / Math.pow(aspect, 0.36)) : 62;
     this.camera.fov = this.baseFov;
     this.camera.updateProjectionMatrix();
   }
 
   setPlayerCar(carId, customOpts = {}) {
-    if (this.playerCar && !this.playerCar.isCustomGLB) {
-      this.scene.remove(this.playerCar.root);
-    } else if (this.playerCar && this.playerCar.isCustomGLB) {
-      this.scene.remove(this.playerCar.root);
-    }
+    if (this.playerCar) this.scene.remove(this.playerCar.root);
     this.customPlayerCar = null;
     this.playerCar = createPlayerCar(carId, customOpts);
     this.playerCar.root.position.set(0, 0, 0);
@@ -286,41 +388,48 @@ export class GameEngine {
       this.rivalCar = null;
     }
     if (this.mode !== 'duel') return;
-    // Pick a distinct iconic rival car!
     const pool = CARS.filter((c) => c.id !== playerCarId);
     const chosen = pool[Math.floor(Math.random() * pool.length)];
-    const colors = { veloce_v12: '#63d816', scuderia_f8: '#f5c200', skyline_r34: '#eceef3', supra_mk4: '#ff5d00' };
     this.rivalCar = createPlayerCar(chosen.id, {
-      paintHex: colors[chosen.id] || '#ff2b8a',
-      rimStyle: 'black',
-      glowHex: '#ff2b8a',
+      paintHex: '#ff2ba6',
+      rimStyle: 'chrome',
+      glowHex: '#ff2ba6',
     });
     this.rivalS = 26;
     this.rivalLaneX = ROAD.LANE_CENTERS[2];
     this.rivalTargetX = ROAD.LANE_CENTERS[2];
-    this.rivalSpeedMs = 68;
+    this.rivalSpeedMs = 70;
     this.scene.add(this.rivalCar.root);
   }
 
   resetRunState() {
     this.playerS = 0;
-    this.playerX = ROAD.LANE_CENTERS[1]; // start cleanly in lane 2
+    this.playerX = ROAD.LANE_CENTERS[1];
+    this.playerY = 0;
+    this.playerVy = 0;
+    this.airborne = false;
+    this.airTime = 0;
+    this.airSpinAngle = 0;
+    this.airSpinRate = 0;
     this.playerVx = 0;
     this.speedMs = 0;
     this.gear = 1;
     this.rpmNorm = 0.14;
     this.nitro = 100;
-    this.nitroActive = false;
+    this.nitroMax = 100;
+    this.nitroLevel = 0; // 0 = off, 1 = blue, 2 = PURPLE SHOCKWAVE!
+    this.shockwaveActive = false;
     this.steerVisual = 0;
     this.bodyRoll = 0;
     this.bodyPitch = 0;
     this.camShake = 0;
     this.camX = this.playerX * 0.72;
-    this.camFovCurrent = this.baseFov || 60;
+    this.camFovCurrent = this.baseFov || 62;
     this.score = 0;
     this.combo = 0;
     this.comboTimer = 0;
     this.nearMisses = 0;
+    this.knockdowns = 0;
     this.maxSpeedKmh = 0;
     this.lives = 3;
     this.invulnTimer = 0;
@@ -333,14 +442,43 @@ export class GameEngine {
     this.rivalS = 24;
     this.rivalLaneX = ROAD.LANE_CENTERS[2];
     this.rivalTargetX = ROAD.LANE_CENTERS[2];
-    this.rivalSpeedMs = 65;
+    this.rivalSpeedMs = 68;
+    this.nextRampS = 145;
+    this.nextBottleS = 75;
 
-    // Clear active traffic cleanly back to pool
     for (const t of this.activeTraffic) {
       t.mesh.root.visible = false;
       this.trafficPool.push(t);
     }
     this.activeTraffic = [];
+    for (const k of this.knockedTraffic) {
+      k.mesh.root.visible = false;
+      k.mesh.root.rotation.set(0, 0, 0);
+      this.trafficPool.push(k);
+    }
+    this.knockedTraffic = [];
+
+    for (const r of this.ramps) { r.mesh.visible = false; r.s = -999; r.triggered = false; }
+    for (const b of this.bottles) { b.mesh.visible = false; b.s = -999; b.collected = true; }
+    for (const tr of this.tailTrails) tr.visible = false;
+    this.shockwaveMesh.visible = false;
+    this.shockwaveRingT = 0;
+  }
+
+  /**
+   * Called on fresh nitro press/double-tap to unleash Asphalt 9 Purple SHOCKWAVE!
+   */
+  triggerShockwaveAttempt() {
+    if (this.state !== 'racing') return false;
+    if (this.shockwaveActive) return true;
+    if (this.nitro >= this.nitroMax * 0.65 && this.speedMs > 15) {
+      this.shockwaveActive = true;
+      this.shockwaveRingT = 1.0;
+      this.camShake = Math.max(this.camShake, 0.45);
+      this.cb.onShockwave?.();
+      return true;
+    }
+    return false;
   }
 
   enterGarage() {
@@ -348,13 +486,14 @@ export class GameEngine {
     this.resetRunState();
     this.world.setGarageMode(true);
     this.trafficGroup.visible = false;
+    this.propsGroup.visible = false;
     if (this.rivalCar) this.rivalCar.root.visible = false;
     if (this.playerCar) {
       this.playerCar.root.position.set(0, 0, 0);
       this.playerCar.root.rotation.set(0, 0, 0);
       this.playerCar.bodyTilt.rotation.set(0, 0, 0);
       this.playerCar.root.visible = true;
-      this.playerCar.setNitro(false, 0);
+      this.playerCar.setNitro(0, 0);
       this.playerCar.setBraking(false);
     }
     this.garageAutoSpin = true;
@@ -371,13 +510,15 @@ export class GameEngine {
 
     this.world.setGarageMode(false);
     this.trafficGroup.visible = true;
+    this.propsGroup.visible = true;
     this._buildRivalCar(this.playerCar.spec.id);
     if (this.rivalCar) this.rivalCar.root.visible = true;
 
-    // Seed initial highway traffic well ahead so view looks alive right on the grid!
-    for (let s = 56; s < 310; s += 38) {
+    for (let s = 62; s < 330; s += 42) {
       this._spawnTrafficWave(s, this.mode === 'duel' ? 1 : 2);
     }
+    // Place first jump ramp and nitro bottles cleanly ahead!
+    this._scheduleRampsAndBottles();
 
     this.state = 'countdown';
     this.countdownTimer = 3.0;
@@ -389,7 +530,8 @@ export class GameEngine {
       this.playerCar.root.rotation.set(0, 0, 0);
     }
     this.world.update(this.playerS, this.finishS);
-    this._syncTrafficVisuals(0);
+    this._syncTrafficVisuals();
+    this._syncRampsAndBottles(0);
   }
 
   cycleCamera() {
@@ -420,12 +562,108 @@ export class GameEngine {
       steerSpeed: base.steerSpeed * (1 + u.handling * 0.07),
       grip: Math.min(0.99, base.grip + u.handling * 0.015),
       nitroPower: base.nitroPower + u.turbo * 0.05,
+      shockwavePower: (base.shockwavePower || 1.46) + u.turbo * 0.06,
       nitroDrain: base.nitroDrain * Math.max(0.75, 1 - u.turbo * 0.06),
       nitroRegen: base.nitroRegen + u.turbo * 1.1,
-      driftFactor: base.driftFactor,
       gears: base.gears,
       redlineRpm: base.redlineRpm,
     };
+  }
+
+  _scheduleRampsAndBottles() {
+    // Spawn ramps cleanly outside tunnels
+    while (this.nextRampS < this.playerS + ROAD.MAX_Z_AHEAD - 10) {
+      const slot = this.ramps.find((r) => r.s < this.playerS + ROAD.MIN_Z_BEHIND);
+      if (!slot) break;
+      if (!isInsideTunnel(this.nextRampS) && !isInsideTunnel(this.nextRampS + 25)) {
+        const lane = Math.floor(Math.random() * ROAD.LANES);
+        slot.s = this.nextRampS;
+        slot.x = ROAD.LANE_CENTERS[lane];
+        slot.triggered = false;
+        slot.mesh.visible = true;
+      }
+      this.nextRampS += 155 + Math.random() * 85;
+    }
+
+    // Spawn floating glowing Nitro Bottles!
+    while (this.nextBottleS < this.playerS + ROAD.MAX_Z_AHEAD - 10) {
+      const slot = this.bottles.find((b) => b.collected || b.s < this.playerS + ROAD.MIN_Z_BEHIND);
+      if (!slot) break;
+      const lane = Math.floor(Math.random() * ROAD.LANES);
+      slot.s = this.nextBottleS;
+      slot.x = ROAD.LANE_CENTERS[lane];
+      slot.collected = false;
+      slot.mesh.visible = true;
+      this.nextBottleS += 62 + Math.random() * 44;
+    }
+  }
+
+  _syncRampsAndBottles(dt) {
+    // Update Ramps + check Ramp Launch!
+    for (const r of this.ramps) {
+      const dz = r.s - this.playerS;
+      const vis = dz >= ROAD.MIN_Z_BEHIND - 8 && dz <= ROAD.MAX_Z_AHEAD;
+      r.mesh.visible = vis;
+      if (vis) {
+        const off = this.world.sampleOffset(dz);
+        const cosY = Math.cos(off.yaw);
+        const sinY = Math.sin(off.yaw);
+        r.mesh.position.set(off.x + r.x * cosY, off.y, -dz + r.x * sinY);
+        r.mesh.rotation.set(off.pitch * 0.5, -off.yaw, 0);
+      }
+
+      // Ride up ramp & launch into Asphalt 9 airtime!
+      if (this.state === 'racing' && !r.triggered && Math.abs(this.playerX - r.x) < 1.85) {
+        const rel = this.playerS - (r.s - 5.75); // 0 at ramp start, 11.5 at ramp peak!
+        if (rel >= 0 && rel <= 11.8 && this.playerY < 2.6) {
+          const rampY = (rel / 11.5) * 2.05;
+          if (this.playerY < rampY) this.playerY = rampY;
+          if (rel > 9.6 && this.speedMs > 28) {
+            r.triggered = true;
+            this.airborne = true;
+            this.airTime = 0;
+            this.playerVy = Math.min(14.5, 6.8 + this.speedMs * 0.088);
+            // Barrel-spin / flat 360 flair if steering hard off the lip!
+            this.airSpinRate = Math.abs(this.input.steer) > 0.65 ? Math.sign(this.input.steer) * Math.PI * 2.1 : 0;
+            this.airSpinAngle = 0;
+            this.nitro = Math.min(this.nitroMax, this.nitro + 18);
+            this.cb.onJump?.();
+          }
+        }
+      }
+    }
+
+    // Update Floating Nitro Bottles + Pickup check!
+    for (const b of this.bottles) {
+      if (b.collected) { b.mesh.visible = false; continue; }
+      const dz = b.s - this.playerS;
+      const vis = dz >= ROAD.MIN_Z_BEHIND && dz <= ROAD.MAX_Z_AHEAD;
+      b.mesh.visible = vis;
+      if (vis) {
+        const off = this.world.sampleOffset(dz);
+        const cosY = Math.cos(off.yaw);
+        const sinY = Math.sin(off.yaw);
+        const bob = 0.95 + Math.sin(this.time * 4.2 + b.s * 0.1) * 0.22;
+        b.mesh.position.set(off.x + b.x * cosY, off.y + bob, -dz + b.x * sinY);
+        b.mesh.rotation.y += dt * 3.2;
+      }
+
+      if (this.state === 'racing' && Math.abs(this.playerS - b.s) < 3.6 && Math.abs(this.playerX - b.x) < 1.75 && this.playerY < 2.5) {
+        b.collected = true;
+        b.mesh.visible = false;
+        const add = b.gold ? 50 : 25;
+        this.nitro = Math.min(this.nitroMax, this.nitro + add);
+        this.score += b.gold ? 400 : 150;
+        for (let k = 0; k < 10; k++) {
+          this._spawnSpark(
+            this.playerX, 0.85, -1.0,
+            (Math.random() - 0.5) * 7, 2 + Math.random() * 4, (Math.random() - 0.5) * 4,
+            b.gold ? '#ffd230' : '#00f2ff'
+          );
+        }
+        this.cb.onPickup?.({ gold: b.gold, add });
+      }
+    }
   }
 
   _getOrCreateTraffic(typeSpec) {
@@ -433,43 +671,40 @@ export class GameEngine {
     if (idx >= 0) {
       const reused = this.trafficPool.splice(idx, 1)[0];
       reused.mesh.root.visible = true;
+      reused.mesh.root.rotation.set(0, 0, 0);
       reused.mesh.setSignal(0, false);
       return reused;
     }
     const color = TRAFFIC_COLORS[Math.floor(Math.random() * TRAFFIC_COLORS.length)];
     const mesh = createTrafficVehicle(typeSpec, color);
     this.trafficGroup.add(mesh.root);
-    return { type: typeSpec, mesh, s: 0, x: 0, lane: 0, targetLane: 0, speedMs: 30, nearMissed: false, signalTimer: 0, laneChangeTimer: 0, cooldown: 0 };
+    return { type: typeSpec, mesh, s: 0, x: 0, lane: 0, targetLane: 0, speedMs: 30, nearMissed: false, signalTimer: 0, cooldown: 0 };
   }
 
-  /**
-   * Spawns traffic while GUARANTEEING at least one open lane at every horizon slice!
-   */
   _spawnTrafficWave(targetS, maxCount = 2) {
     const lanes = [0, 1, 2, 3];
-    // Shuffle
     for (let i = lanes.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [lanes[i], lanes[j]] = [lanes[j], lanes[i]];
     }
-    const count = Math.min(3, Math.max(1, maxCount)); // never fill all 4 lanes!
+    const count = Math.min(3, Math.max(1, maxCount));
     let spawned = 0;
 
     for (const lane of lanes) {
       if (spawned >= count) break;
       const laneX = ROAD.LANE_CENTERS[lane];
-      // Verify clearance from existing cars in this lane
       const tooClose = this.activeTraffic.some(
-        (t) => Math.abs(t.x - laneX) < 2.3 && Math.abs(t.s - targetS) < 26
+        (t) => Math.abs(t.x - laneX) < 2.3 && Math.abs(t.s - targetS) < 28
       );
       if (tooClose) continue;
+      // Avoid spawning right on top of a jump ramp!
+      const onRamp = this.ramps.some((r) => Math.abs(r.x - laneX) < 2.2 && Math.abs(r.s - targetS) < 18);
+      if (onRamp) continue;
 
       const typeSpec = weightedTrafficType();
-      // Bus only uses right two lanes for realism
       if (typeSpec.id === 'bus' && lane < 2) continue;
 
       const speedKmh = typeSpec.speedMin + Math.random() * (typeSpec.speedMax - typeSpec.speedMin);
-      // Faster cars favor left lanes
       const laneBonus = (3 - lane) * 7;
       const item = this._getOrCreateTraffic(typeSpec);
       item.lane = lane;
@@ -479,7 +714,6 @@ export class GameEngine {
       item.speedMs = (speedKmh + laneBonus) / 3.6;
       item.nearMissed = false;
       item.signalTimer = 0;
-      item.laneChangeTimer = 0;
       item.cooldown = 3 + Math.random() * 5;
       this.activeTraffic.push(item);
       spawned++;
@@ -487,12 +721,11 @@ export class GameEngine {
   }
 
   _updateTraffic(dt) {
-    // Dynamic density rises gently with distance & mode
     const desiredCount = this.mode === 'cruise' ? 9 : this.mode === 'duel' ? 8 : Math.min(18, 10 + Math.floor(this.playerS / 900));
     if (this.activeTraffic.length < desiredCount) {
-      const furthest = this.activeTraffic.reduce((m, t) => Math.max(m, t.s), this.playerS + 140);
-      const nextS = Math.max(this.playerS + 235, furthest + 28 + Math.random() * 20);
-      if (nextS < this.playerS + 325) {
+      const furthest = this.activeTraffic.reduce((m, t) => Math.max(m, t.s), this.playerS + 145);
+      const nextS = Math.max(this.playerS + 250, furthest + 30 + Math.random() * 20);
+      if (nextS < this.playerS + 345) {
         this._spawnTrafficWave(nextS, this.mode === 'rush' && this.playerS > 1200 ? 2 : 1);
       }
     }
@@ -504,24 +737,18 @@ export class GameEngine {
       t.s += t.speedMs * dt;
       t.cooldown -= dt;
 
-      // Occasional polite lane change with blinking turn signal!
       if (t.signalTimer <= 0 && t.lane === t.targetLane && t.cooldown <= 0 && t.type.id !== 'bus') {
         const dz = t.s - this.playerS;
-        if (dz > 45 && dz < 190 && Math.random() < dt * 0.16) {
+        if (dz > 50 && dz < 200 && Math.random() < dt * 0.16) {
           const dir = Math.random() < 0.5 ? -1 : 1;
           const cand = t.lane + dir;
           if (cand >= 0 && cand < ROAD.LANES) {
             const cx = ROAD.LANE_CENTERS[cand];
-            const blocked = this.activeTraffic.some(
-              (o) => o !== t && Math.abs(o.x - cx) < 2.3 && Math.abs(o.s - t.s) < 24
-            );
-            // Also don't cut into all-4-lanes wall
-            const nearbyCount = this.activeTraffic.filter(
-              (o) => o !== t && Math.abs(o.s - t.s) < 16
-            ).length;
+            const blocked = this.activeTraffic.some((o) => o !== t && Math.abs(o.x - cx) < 2.3 && Math.abs(o.s - t.s) < 24);
+            const nearbyCount = this.activeTraffic.filter((o) => o !== t && Math.abs(o.s - t.s) < 16).length;
             if (!blocked && nearbyCount < 2) {
               t.targetLane = cand;
-              t.signalTimer = 1.05; // blink 1s before shifting!
+              t.signalTimer = 1.05;
             }
           }
         }
@@ -530,8 +757,7 @@ export class GameEngine {
 
       if (t.signalTimer > 0) {
         t.signalTimer -= dt;
-        const dir = t.targetLane - t.lane;
-        t.mesh.setSignal(dir, blinkOn);
+        t.mesh.setSignal(t.targetLane - t.lane, blinkOn);
       } else if (t.targetLane !== t.lane) {
         const destX = ROAD.LANE_CENTERS[t.targetLane];
         const dx = destX - t.x;
@@ -539,17 +765,33 @@ export class GameEngine {
         t.x += step;
         t.mesh.setSignal(Math.sign(dx), blinkOn);
         if (Math.abs(destX - t.x) < 0.04) {
-          t.x = destX;
-          t.lane = t.targetLane;
-          t.mesh.setSignal(0, false);
+          t.x = destX; t.lane = t.targetLane; t.mesh.setSignal(0, false);
         }
       }
 
-      // Recycle vehicles passed far behind camera
       if (t.s < this.playerS + ROAD.MIN_Z_BEHIND - 8) {
         t.mesh.root.visible = false;
         this.trafficPool.push(t);
         this.activeTraffic.splice(i, 1);
+      }
+    }
+
+    // Update flying Shockwave Knockdown wrecks!
+    for (let i = this.knockedTraffic.length - 1; i >= 0; i--) {
+      const k = this.knockedTraffic[i];
+      k.life -= dt;
+      k.vy -= 22 * dt;
+      k.mesh.root.position.x += k.vx * dt;
+      k.mesh.root.position.y += k.vy * dt;
+      k.mesh.root.position.z += k.vz * dt;
+      k.mesh.root.rotation.x += k.rx * dt;
+      k.mesh.root.rotation.y += k.ry * dt;
+      k.mesh.root.rotation.z += k.rz * dt;
+      if (k.life <= 0) {
+        k.mesh.root.visible = false;
+        k.mesh.root.rotation.set(0, 0, 0);
+        this.trafficPool.push(k);
+        this.knockedTraffic.splice(i, 1);
       }
     }
   }
@@ -570,38 +812,30 @@ export class GameEngine {
 
   _updateRival(dt) {
     if (!this.rivalCar || this.mode !== 'duel') return;
-
-    // Rubber-banding AI so duels stay thrilling wheel-to-wheel!
     const gap = this.rivalS - this.playerS;
-    const baseTarget = this.playerCar.spec.physics.maxSpeedKmh / 3.6 * 0.90;
-    const rubber = Math.max(-12, Math.min(11, -gap * 0.085));
-    const targetSpeed = Math.max(45, baseTarget + rubber);
+    const baseTarget = this.playerCar.spec.physics.maxSpeedKmh / 3.6 * 0.91;
+    const rubber = Math.max(-13, Math.min(12, -gap * 0.085));
+    const targetSpeed = Math.max(48, baseTarget + rubber);
     this.rivalSpeedMs += (targetSpeed - this.rivalSpeedMs) * Math.min(1, dt * 1.4);
     this.rivalS += this.rivalSpeedMs * dt;
 
-    // Smart traffic avoidance for rival
     const danger = this.activeTraffic.find(
-      (t) => Math.abs(t.x - this.rivalLaneX) < 2.2 && t.s > this.rivalS && t.s - this.rivalS < 42
+      (t) => Math.abs(t.x - this.rivalLaneX) < 2.2 && t.s > this.rivalS && t.s - this.rivalS < 44
     );
     if (danger) {
-      // Pick clearest adjacent lane
       let bestX = this.rivalLaneX;
       let bestClear = -1;
       for (const lx of ROAD.LANE_CENTERS) {
         const nearest = this.activeTraffic
           .filter((t) => Math.abs(t.x - lx) < 2.1 && t.s > this.rivalS - 4)
           .reduce((m, t) => Math.min(m, t.s - this.rivalS), 999);
-        if (nearest > bestClear) {
-          bestClear = nearest;
-          bestX = lx;
-        }
+        if (nearest > bestClear) { bestClear = nearest; bestX = lx; }
       }
       this.rivalTargetX = bestX;
     }
 
     const dx = this.rivalTargetX - this.rivalLaneX;
-    const step = Math.sign(dx) * Math.min(Math.abs(dx), 6.2 * dt);
-    this.rivalLaneX += step;
+    this.rivalLaneX += Math.sign(dx) * Math.min(Math.abs(dx), 6.5 * dt);
 
     const dz = this.rivalS - this.playerS;
     const visible = dz >= ROAD.MIN_Z_BEHIND && dz <= ROAD.MAX_Z_AHEAD;
@@ -613,7 +847,7 @@ export class GameEngine {
       this.rivalCar.root.position.set(off.x + this.rivalLaneX * cosY, off.y, -dz + this.rivalLaneX * sinY);
       this.rivalCar.root.rotation.set(off.pitch * 0.6, -off.yaw - dx * 0.035, 0);
       this.rivalCar.spinWheels(this.rivalSpeedMs * dt, -dx * 0.08);
-      this.rivalCar.setNitro(gap < -18, this.time);
+      this.rivalCar.setNitro(gap < -18 ? 2 : gap < -5 ? 1 : 0, this.time);
     }
   }
 
@@ -622,7 +856,7 @@ export class GameEngine {
     const pHalfL = this.playerCar.spec.length * 0.46;
     const maxRoadX = ROAD.ROAD_WIDTH / 2 - pHalfW + 0.02;
 
-    // 1. Guardrail scrape (zero clipping out!)
+    // 1. Guardrail scrape
     this.scrapeCooldown = Math.max(0, this.scrapeCooldown - dt);
     if (this.playerX < -maxRoadX) {
       this.playerX = -maxRoadX;
@@ -630,32 +864,23 @@ export class GameEngine {
         this.playerVx = Math.abs(this.playerVx) * 0.25;
         this.speedMs *= 0.96;
         this.camShake = Math.max(this.camShake, 0.22);
-        if (this.scrapeCooldown <= 0) {
-          this.cb.onCrash?.(0.35);
-          this.scrapeCooldown = 0.25;
-        }
+        if (this.scrapeCooldown <= 0) { this.cb.onCrash?.(0.35); this.scrapeCooldown = 0.25; }
       }
-      if (Math.random() < 0.7) {
-        this._spawnSpark(this.playerX - pHalfW, 0.45, 0.4, 2 + Math.random() * 4, 2 + Math.random() * 3, 2);
-      }
+      if (Math.random() < 0.75) this._spawnSpark(this.playerX - pHalfW, this.playerY + 0.45, 0.4, 2 + Math.random() * 4, 2 + Math.random() * 3, 2);
     } else if (this.playerX > maxRoadX) {
       this.playerX = maxRoadX;
       if (this.playerVx > 1) {
         this.playerVx = -Math.abs(this.playerVx) * 0.25;
         this.speedMs *= 0.96;
         this.camShake = Math.max(this.camShake, 0.22);
-        if (this.scrapeCooldown <= 0) {
-          this.cb.onCrash?.(0.35);
-          this.scrapeCooldown = 0.25;
-        }
+        if (this.scrapeCooldown <= 0) { this.cb.onCrash?.(0.35); this.scrapeCooldown = 0.25; }
       }
-      if (Math.random() < 0.7) {
-        this._spawnSpark(this.playerX + pHalfW, 0.45, 0.4, -(2 + Math.random() * 4), 2 + Math.random() * 3, 2);
-      }
+      if (Math.random() < 0.75) this._spawnSpark(this.playerX + pHalfW, this.playerY + 0.45, 0.4, -(2 + Math.random() * 4), 2 + Math.random() * 3, 2);
     }
 
-    // 2. Traffic collision & Near-Miss bonus detection
-    for (const t of this.activeTraffic) {
+    // 2. Traffic collision / SHOCKWAVE KNOCKDOWN / Near Miss!
+    for (let i = this.activeTraffic.length - 1; i >= 0; i--) {
+      const t = this.activeTraffic[i];
       const tHalfW = t.type.width * 0.45;
       const tHalfL = t.type.length * 0.47;
       const dx = Math.abs(this.playerX - t.x);
@@ -663,24 +888,45 @@ export class GameEngine {
       const overlapX = (pHalfW + tHalfW) - dx;
       const overlapZ = (pHalfL + tHalfL) - dz;
 
+      // Fly cleanly OVER traffic while airborne off a ramp!
+      if (this.playerY > t.type.height * 0.85) continue;
+
       if (overlapX > 0 && overlapZ > 0) {
-        // Hard collision resolution — guaranteed separation so zero stuck cars!
+        // ASPHALT 9 SHOCKWAVE KNOCKDOWN! Smash traffic flying through the air!
+        if (this.shockwaveActive) {
+          this.activeTraffic.splice(i, 1);
+          const dir = (t.x >= this.playerX ? 1 : -1) || 1;
+          t.vx = dir * (14 + Math.random() * 8);
+          t.vy = 9 + Math.random() * 6;
+          t.vz = -18;
+          t.rx = (Math.random() - 0.5) * 9;
+          t.ry = dir * 7;
+          t.rz = dir * 10;
+          t.life = 1.1;
+          this.knockedTraffic.push(t);
+          this.knockdowns += 1;
+          this.score += 500;
+          this.nitro = Math.min(this.nitroMax, this.nitro + 12);
+          this.camShake = Math.max(this.camShake, 0.42);
+          for (let k = 0; k < 22; k++) {
+            this._spawnSpark(
+              t.x, 0.7, -2.0,
+              (Math.random() - 0.5) * 14, 3 + Math.random() * 7, (Math.random() - 0.5) * 8,
+              k % 2 === 0 ? '#e640ff' : '#ffe27a'
+            );
+          }
+          this.cb.onKnockdown?.({ count: this.knockdowns });
+          continue;
+        }
+
         if (overlapX < overlapZ * 0.65) {
-          // Side swipe bounce!
           const pushDir = this.playerX >= t.x ? 1 : -1;
           this.playerX += pushDir * (overlapX + 0.16);
           this.playerVx = pushDir * 6.5;
           this.speedMs *= 0.86;
           this.camShake = Math.max(this.camShake, 0.38);
           for (let k = 0; k < 10; k++) {
-            this._spawnSpark(
-              this.playerX - pushDir * pHalfW,
-              0.55,
-              (Math.random() - 0.5) * 1.6,
-              pushDir * (2 + Math.random() * 5),
-              2 + Math.random() * 4,
-              (Math.random() - 0.5) * 3
-            );
+            this._spawnSpark(this.playerX - pushDir * pHalfW, 0.55, (Math.random() - 0.5) * 1.6, pushDir * (2 + Math.random() * 5), 2 + Math.random() * 4, (Math.random() - 0.5) * 3);
           }
           if (this.invulnTimer <= 0) {
             this.cb.onCrash?.(0.55);
@@ -688,21 +934,12 @@ export class GameEngine {
             this.invulnTimer = 0.55;
           }
         } else {
-          // Solid rear-end impact!
           this.playerS = t.s - (pHalfL + tHalfL) - 0.65;
           const prevSpeed = this.speedMs;
           this.speedMs = Math.min(this.speedMs * 0.42, t.speedMs * 0.82);
           this.camShake = Math.max(this.camShake, 0.65);
           for (let k = 0; k < 18; k++) {
-            this._spawnSpark(
-              this.playerX + (Math.random() - 0.5) * 1.4,
-              0.6,
-              -pHalfL,
-              (Math.random() - 0.5) * 9,
-              3 + Math.random() * 5,
-              2 + Math.random() * 5,
-              k % 3 === 0 ? '#ff6a22' : '#ffe27a'
-            );
+            this._spawnSpark(this.playerX + (Math.random() - 0.5) * 1.4, 0.6, -pHalfL, (Math.random() - 0.5) * 9, 3 + Math.random() * 5, 2 + Math.random() * 5, k % 3 === 0 ? '#ff6a22' : '#ffe27a');
           }
           if (this.invulnTimer <= 0) {
             const severe = prevSpeed - t.speedMs > 18;
@@ -721,15 +958,14 @@ export class GameEngine {
         }
         t.nearMissed = true;
       } else if (!t.nearMissed && this.speedMs > 28 && this.playerS > t.s + tHalfL * 0.6) {
-        // Thrilling Near Miss check when passing right alongside a car!
-        if (dx < pHalfW + tHalfW + 1.05 && this.playerS - t.s < tHalfL + pHalfL + 5.0) {
+        if (dx < pHalfW + tHalfW + 1.15 && this.playerS - t.s < tHalfL + pHalfL + 5.2) {
           t.nearMissed = true;
           this.nearMisses += 1;
           this.combo = Math.min(12, this.combo + 1);
           this.comboTimer = 4.2;
           const pts = 200 * this.combo;
           this.score += pts;
-          this.nitro = Math.min(this.nitroMax, this.nitro + 14);
+          this.nitro = Math.min(this.nitroMax, this.nitro + 15);
           this.camShake = Math.max(this.camShake, 0.14);
           this.cb.onNearMiss?.({ pts, combo: this.combo });
         }
@@ -737,18 +973,38 @@ export class GameEngine {
     }
   }
 
-  _updateGarageCamera(dt) {
-    if (this.garageAutoSpin) {
-      this.garageTargetYaw += dt * 0.34;
+  _updateTaillightTrails(speedKmh) {
+    if (!this.playerCar || this.state !== 'racing' || this.camMode >= 2) {
+      for (const tr of this.tailTrails) tr.visible = false;
+      return;
     }
+    const alpha = Math.max(0, Math.min(0.82, (speedKmh - 165) / 210 + (this.nitroLevel === 2 ? 0.45 : this.nitroLevel === 1 ? 0.22 : 0)));
+    const len = 0.65 + (speedKmh / 420) * 1.45 + (this.nitroLevel === 2 ? 0.75 : 0);
+    const col = this.nitroLevel === 2 ? '#e240ff' : this.nitroLevel === 1 ? '#00d8ff' : '#ff1f3a';
+    const positions = this.playerCar.tailPos || [[-0.6, 0.7, 2.3], [0.6, 0.7, 2.3]];
+
+    for (let i = 0; i < 2; i++) {
+      const tr = this.tailTrails[i];
+      tr.visible = alpha > 0.04;
+      if (!tr.visible) continue;
+      const [tx, ty, tz] = positions[i];
+      tr.position.set(this.playerX + tx, this.playerY + ty, tz + 3.1 * len);
+      tr.scale.set(this.nitroLevel === 2 ? 1.55 : 1.0, 1, len);
+      tr.material.color.set(col);
+      tr.material.opacity = alpha;
+    }
+  }
+
+  _updateGarageCamera(dt) {
+    if (this.garageAutoSpin) this.garageTargetYaw += dt * 0.34;
     this.garageYaw += (this.garageTargetYaw - this.garageYaw) * Math.min(1, dt * 6.5);
     const aspect = this.camera.aspect || 1.6;
     const dist = aspect < 0.7 ? this.garageDist * 1.62 : aspect < 1.0 ? this.garageDist * 1.32 : this.garageDist;
     const cx = Math.sin(this.garageYaw) * Math.cos(this.garagePitch) * dist;
-    const cy = Math.sin(this.garagePitch) * dist + 0.85;
+    const cy = Math.sin(this.garagePitch) * dist + 0.82;
     const cz = Math.cos(this.garageYaw) * Math.cos(this.garagePitch) * dist;
     this.camera.position.set(cx, cy, cz);
-    this.camera.lookAt(0, 0.62, 0.08);
+    this.camera.lookAt(0, 0.62, 0.06);
     this.camera.fov = aspect < 0.7 ? 56 : aspect < 1.0 ? 50 : 42;
     this.camera.updateProjectionMatrix();
 
@@ -760,51 +1016,44 @@ export class GameEngine {
 
   _updateRaceCamera(dt, speedKmh) {
     const k = getCurvatureAt(this.playerS);
-    // Smooth dynamic FOV surge during high speed & nitro!
-    const speedRatio = Math.min(1, speedKmh / 380);
-    const targetFov = this.baseFov + speedRatio * 10 + (this.nitroActive ? 11 : 0);
-    this.camFovCurrent += (targetFov - this.camFovCurrent) * Math.min(1, dt * 6.0);
+    const speedRatio = Math.min(1, speedKmh / 420);
+    const nitroFov = this.nitroLevel === 2 ? 18 : this.nitroLevel === 1 ? 11 : 0;
+    const targetFov = this.baseFov + speedRatio * 11 + nitroFov + (this.airborne ? 5 : 0);
+    this.camFovCurrent += (targetFov - this.camFovCurrent) * Math.min(1, dt * 6.2);
     this.camera.fov = this.camFovCurrent;
     this.camera.updateProjectionMatrix();
 
-    // Subtle micro shake decayed quickly
     this.camShake = Math.max(0, this.camShake - dt * 1.9);
-    const sx = (Math.random() - 0.5) * this.camShake * 0.42;
+    const sx = (Math.random() - 0.5) * this.camShake * 0.44;
     const sy = (Math.random() - 0.5) * this.camShake * 0.30;
 
     if (this.camMode === 2) {
-      // Hood cam
-      this.camera.position.set(this.playerX + sx * 0.4, 1.18 + sy * 0.4, -0.35);
-      this.camera.lookAt(this.playerX + k * 240, 0.96, -34);
+      this.camera.position.set(this.playerX + sx * 0.4, this.playerY + 1.18 + sy * 0.4, -0.35);
+      this.camera.lookAt(this.playerX + k * 240, this.playerY + 0.96, -34);
       this.camera.rotation.z = -this.bodyRoll * 0.25;
       if (this.playerCar) this.playerCar.root.visible = true;
     } else if (this.camMode === 3) {
-      // Low bumper cam
-      this.camera.position.set(this.playerX + sx * 0.4, 0.68 + sy * 0.4, -1.95);
-      this.camera.lookAt(this.playerX + k * 260, 0.72, -38);
+      this.camera.position.set(this.playerX + sx * 0.4, this.playerY + 0.68 + sy * 0.4, -1.95);
+      this.camera.lookAt(this.playerX + k * 260, this.playerY + 0.72, -38);
       this.camera.rotation.z = -this.bodyRoll * 0.22;
       if (this.playerCar) this.playerCar.root.visible = false;
     } else {
-      // Heroic Chase Low (0) or Chase Wide (1) — framed slightly higher so bottom HUD never covers taillights/exhaust!
       if (this.playerCar) this.playerCar.root.visible = true;
-      const dist = this.camMode === 0 ? 6.25 + (this.nitroActive ? 0.65 : 0) : 8.1 + (this.nitroActive ? 0.7 : 0);
-      const height = this.camMode === 0 ? 2.42 : 3.45;
-      const targetCamX = this.playerX * 0.88 - this.steerVisual * 0.42;
+      const nDist = this.nitroLevel === 2 ? 1.05 : this.nitroLevel === 1 ? 0.65 : 0;
+      const dist = (this.camMode === 0 ? 6.2 : 8.1) + nDist;
+      const height = (this.camMode === 0 ? 2.40 : 3.45) + this.playerY * 0.62;
+      const targetCamX = this.playerX * 0.88 - this.steerVisual * 0.45;
       this.camX += (targetCamX - this.camX) * Math.min(1, dt * 8.5);
       this.camera.position.set(this.camX + sx, height + sy, dist);
-      this.camera.lookAt(this.playerX * 0.96 + k * 140, 0.55, -24);
-      this.camera.rotation.z = -this.bodyRoll * 0.35;
+      this.camera.lookAt(this.playerX * 0.96 + k * 150, this.playerY * 0.5 + 0.55, -24);
+      this.camera.rotation.z = -this.bodyRoll * 0.36;
     }
   }
 
-  /**
-   * Fixed/clamped frame step called from requestAnimationFrame in main.js.
-   */
   tick(rawDt) {
     const dt = Math.min(rawDt, 0.05);
     this.time += dt;
 
-    // Gentle auto DPR tuner so Redmi 13C stays silky smooth under heavy skyline views
     if (this.quality === 'auto' && this.state === 'racing') {
       this.fpsSamples.push(rawDt > 0 ? 1 / rawDt : 60);
       if (this.fpsSamples.length >= 45) {
@@ -833,12 +1082,11 @@ export class GameEngine {
         this.lastBeepStep = step;
         this.cb.onCountdown?.(step);
       }
-      // Revving on grid feel
       const throttle = Math.max(this.input.gas, this.input.autoGas ? 0.5 : 0);
       this.rpmNorm = 0.22 + throttle * 0.65 * Math.abs(Math.sin(this.time * 14));
       if (this.countdownTimer <= 0) {
         this.state = 'racing';
-        this.cb.onCountdown?.(0); // GO!
+        this.cb.onCountdown?.(0);
       }
       this._updateRaceCamera(dt, 0);
       this.renderer.render(this.scene, this.camera);
@@ -857,58 +1105,92 @@ export class GameEngine {
       return this.getHudSnapshot();
     }
 
-    // --- ACTIVE RACING STEP ---
+    // --- ACTIVE RACING ---
     this.raceTime += dt;
     const phys = this._getEffectivePhysics();
 
     const throttle = this.input.brake > 0.2 ? 0 : (this.input.autoGas ? 1 : this.input.gas);
-    const braking = this.input.brake > 0.1;
+    const braking = this.input.brake > 0.1 && !this.airborne;
 
-    // Nitro logic
-    this.nitroActive = Boolean(this.input.nitro && this.nitro > 1.5 && this.speedMs > 12 && !braking);
-    if (this.nitroActive) {
+    // 2-Stage Asphalt 9 Nitro & Purple Shockwave!
+    if (braking || this.nitro <= 1.2) {
+      this.shockwaveActive = false;
+    }
+    if (this.shockwaveActive) {
+      this.nitroLevel = 2;
+      this.nitro = Math.max(0, this.nitro - phys.nitroDrain * 1.42 * dt);
+      if (this.nitro <= 0.5) this.shockwaveActive = false;
+    } else if (this.input.nitro && this.nitro > 1.5 && this.speedMs > 12 && !braking) {
+      this.nitroLevel = 1;
       this.nitro = Math.max(0, this.nitro - phys.nitroDrain * dt);
     } else {
+      this.nitroLevel = 0;
       this.nitro = Math.min(this.nitroMax, this.nitro + phys.nitroRegen * dt);
     }
 
-    // Longitudinal acceleration / aerodynamic drag / braking
-    const topMs = phys.maxSpeedMs * (this.nitroActive ? phys.nitroPower : 1.0);
+    // Longitudinal acceleration
+    const powerMult = this.nitroLevel === 2 ? phys.shockwavePower : this.nitroLevel === 1 ? phys.nitroPower : 1.0;
+    const topMs = phys.maxSpeedMs * powerMult;
     if (braking) {
       this.speedMs -= phys.brakeRate * this.input.brake * dt;
-    } else if (throttle > 0.05) {
+    } else if (throttle > 0.05 || this.shockwaveActive) {
       const ratio = Math.min(1, this.speedMs / topMs);
-      const pull = phys.accelRate * (1.0 - ratio * 0.72) * (this.nitroActive ? 1.55 : 1.0) * throttle;
+      const boostPull = this.nitroLevel === 2 ? 2.15 : this.nitroLevel === 1 ? 1.58 : 1.0;
+      const pull = phys.accelRate * (1.0 - ratio * 0.70) * boostPull * Math.max(throttle, this.shockwaveActive ? 1 : 0);
       this.speedMs += pull * dt;
     } else {
-      // Gentle engine brake + air drag
-      this.speedMs -= (4.8 + this.speedMs * 0.11) * dt;
+      this.speedMs -= (4.5 + this.speedMs * 0.10) * dt;
     }
     this.speedMs = Math.max(0, Math.min(topMs, this.speedMs));
-
     const speedKmh = this.speedMs * 3.6;
     this.maxSpeedKmh = Math.max(this.maxSpeedKmh, speedKmh);
 
-    // Steering + slight centrifugal force on curved road!
+    // Steering + centrifugal force
     const steerIn = this.input.steer;
-    const steerResp = 0.45 + 0.55 * Math.min(1, this.speedMs / 28);
-    const curvePush = getCurvatureAt(this.playerS) * this.speedMs * this.speedMs * 0.22;
+    const steerResp = (this.airborne ? 0.35 : 1.0) * (0.45 + 0.55 * Math.min(1, this.speedMs / 28));
+    const curvePush = this.airborne ? 0 : getCurvatureAt(this.playerS) * this.speedMs * this.speedMs * 0.22;
     const targetVx = steerIn * phys.steerSpeed * steerResp;
     const lateralBlend = 1 - Math.exp(-(braking ? 7.5 : 11.5) * phys.grip * dt);
     this.playerVx += (targetVx - this.playerVx) * lateralBlend;
     this.playerX += (this.playerVx - curvePush) * dt;
     this.playerS += this.speedMs * dt;
 
-    // Score ticks faster at higher speed & nitro!
-    this.score += (this.speedMs * (this.nitroActive ? 0.55 : 0.30)) * dt * (1 + Math.min(this.combo, 8) * 0.15);
+    // Airtime Jump Physics!
+    if (this.airborne) {
+      this.airTime += dt;
+      this.playerVy -= 21.5 * dt;
+      this.playerY += this.playerVy * dt;
+      if (this.airSpinRate !== 0) {
+        this.airSpinAngle += this.airSpinRate * dt;
+        if (Math.abs(this.airSpinAngle) >= Math.PI * 2) {
+          this.airSpinAngle = 0;
+          this.airSpinRate = 0;
+        }
+      }
+      if (this.playerY <= 0) {
+        this.playerY = 0;
+        this.playerVy = 0;
+        this.airborne = false;
+        this.airSpinAngle = 0;
+        this.airSpinRate = 0;
+        this.camShake = Math.max(this.camShake, 0.36);
+        const pts = Math.round(350 + this.airTime * 420);
+        this.score += pts;
+        this.nitro = Math.min(this.nitroMax, this.nitro + 16);
+        for (let k = 0; k < 14; k++) {
+          this._spawnSpark(this.playerX + (Math.random() - 0.5) * 1.6, 0.2, (Math.random() - 0.5) * 2, (Math.random() - 0.5) * 8, 2 + Math.random() * 4, 2, '#00f2ff');
+        }
+        this.cb.onLanding?.({ pts, airTime: this.airTime });
+      }
+    }
 
-    // Combo decay
+    // Score & combo
+    this.score += (this.speedMs * (this.nitroLevel === 2 ? 0.85 : this.nitroLevel === 1 ? 0.55 : 0.30)) * dt * (1 + Math.min(this.combo, 8) * 0.15);
     if (this.comboTimer > 0) {
       this.comboTimer -= dt;
       if (this.comboTimer <= 0) this.combo = 0;
     }
 
-    // Invulnerability blink timer
     if (this.invulnTimer > 0) {
       this.invulnTimer -= dt;
       this.playerCar.root.visible = Math.floor(this.invulnTimer * 18) % 2 === 0;
@@ -916,29 +1198,37 @@ export class GameEngine {
       this.playerCar.root.visible = true;
     }
 
-    // Visual body lean, pitch, wheel spin & steering
+    // Visual body lean, airtime pitch & spin, wheel spin
     this.steerVisual += (steerIn - this.steerVisual) * Math.min(1, dt * 11);
-    const targetRoll = this.steerVisual * (0.042 + Math.min(0.03, speedKmh / 6500));
-    const targetPitch = (braking ? -0.045 : this.nitroActive ? 0.036 : throttle * 0.015);
+    const targetRoll = this.steerVisual * (0.044 + Math.min(0.03, speedKmh / 6500));
+    const targetPitch = this.airborne
+      ? Math.max(-0.24, Math.min(0.32, this.playerVy * 0.028))
+      : (braking ? -0.048 : this.nitroLevel === 2 ? 0.052 : this.nitroLevel === 1 ? 0.036 : throttle * 0.015);
     this.bodyRoll += (targetRoll - this.bodyRoll) * Math.min(1, dt * 10);
     this.bodyPitch += (targetPitch - this.bodyPitch) * Math.min(1, dt * 9);
 
-    this.playerCar.root.position.set(this.playerX, 0, 0);
-    this.playerCar.root.rotation.y = -this.steerVisual * 0.13;
+    this.playerCar.root.position.set(this.playerX, this.playerY, 0);
+    this.playerCar.root.rotation.y = -this.steerVisual * 0.13 + this.airSpinAngle;
     this.playerCar.bodyTilt.rotation.set(this.bodyPitch, 0, this.bodyRoll);
+    // Keep contact shadow anchored on the ground while airborne!
+    this.playerCar.shadow.position.y = 0.015 - this.playerY;
+    const shScale = Math.max(0.42, 1.0 - this.playerY * 0.14);
+    this.playerCar.shadow.scale.set(shScale, shScale, 1);
+    this.playerCar.underglow.position.y = 0.025 - this.playerY;
+
     this.playerCar.spinWheels(this.speedMs * dt, -this.steerVisual * 0.34);
-    this.playerCar.setNitro(this.nitroActive, this.time);
+    this.playerCar.setNitro(this.nitroLevel, this.time);
     this.playerCar.setBraking(braking);
 
-    // Tire smoke when drifting hard or braking hard at high speed!
-    this.driftAmount = Math.max(0, (Math.abs(this.steerVisual) - 0.55) * 1.45 * (speedKmh / 180) + (braking && speedKmh > 120 ? 0.6 : 0));
+    // Tire smoke
+    this.driftAmount = this.airborne ? 0 : Math.max(0, (Math.abs(this.steerVisual) - 0.55) * 1.45 * (speedKmh / 180) + (braking && speedKmh > 120 ? 0.6 : 0));
     if (this.driftAmount > 0.25 && Math.random() < this.driftAmount * 0.65) {
       for (const side of [-1, 1]) {
-        this._spawnSmoke(this.playerX + side * 0.8, 0.18, 1.4, -this.playerVx * 0.25, 0.8 + Math.random() * 0.5, 2.0);
+        this._spawnSmoke(this.playerX + side * 0.82, 0.18, 1.4, -this.playerVx * 0.25, 0.8 + Math.random() * 0.5, 2.0);
       }
     }
 
-    // 6-speed gearbox & RPM readout
+    // 6-speed gearbox & RPM
     const gArr = phys.gears;
     let gear = 1;
     for (let i = 1; i < gArr.length; i++) {
@@ -946,19 +1236,20 @@ export class GameEngine {
     }
     this.gear = gear;
     const gLow = gArr[gear - 1] * 0.85;
-    const gHigh = Math.max(gLow + 10, gArr[gear] * (this.nitroActive ? 1.15 : 1.02));
+    const gHigh = Math.max(gLow + 10, gArr[gear] * (this.nitroLevel > 0 ? 1.18 : 1.02));
     this.rpmNorm = Math.max(0.14, Math.min(1.0, (speedKmh - gLow) / (gHigh - gLow)));
 
-    // World, traffic, rival, collisions, particles & camera
+    this._scheduleRampsAndBottles();
     this._updateTraffic(dt);
     this._updateRival(dt);
     this._checkCollisionsAndNearMisses(dt);
     this.world.update(this.playerS, this.finishS);
     this._syncTrafficVisuals();
+    this._syncRampsAndBottles(dt);
+    this._updateTaillightTrails(speedKmh);
     this._updateParticles(dt);
     this._updateRaceCamera(dt, speedKmh);
 
-    // Rival Duel finish check!
     if (this.mode === 'duel' && this.finishS !== null && this.playerS >= this.finishS) {
       const won = this.playerS >= this.rivalS;
       this.state = 'victory';
@@ -982,15 +1273,19 @@ export class GameEngine {
       rpmNorm: this.rpmNorm,
       nitro: this.nitro,
       nitroMax: this.nitroMax || 100,
-      nitroActive: this.nitroActive,
+      nitroLevel: this.nitroLevel,
+      shockwaveReady: !this.shockwaveActive && this.nitro >= (this.nitroMax || 100) * 0.65,
       score: Math.floor(this.score),
       distanceKm: this.playerS / 1000,
       combo: this.combo,
       nearMisses: this.nearMisses,
+      knockdowns: this.knockdowns,
       lives: this.lives,
       maxSpeedKmh: Math.floor(this.maxSpeedKmh),
       driftAmount: this.driftAmount,
       throttle: this.input.autoGas ? 1 : this.input.gas,
+      inTunnel: isInsideTunnel(this.playerS),
+      airborne: this.airborne,
       countdownTimer: this.countdownTimer,
       duelGapM: this.mode === 'duel' ? this.playerS - this.rivalS : 0,
       duelProgress: this.mode === 'duel' ? Math.min(1, this.playerS / DUEL_DISTANCE) : 0,

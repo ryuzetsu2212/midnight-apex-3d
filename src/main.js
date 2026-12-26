@@ -1,4 +1,4 @@
-// MIDNIGHT APEX 3D — App entrypoint, persistence, input manager, HUD & garage controller
+// MIDNIGHT APEX 3D — App controller, Shockwave double-tap, realistic engine audio & 8-car garage
 
 import {
   CARS,
@@ -14,27 +14,29 @@ import { GameEngine } from './engine.js';
 import { SoundEngine } from './audio.js';
 import { loadCustomGLBCar } from './cars.js';
 
-const SAVE_KEY = 'midnight_apex_3d_v1';
+const SAVE_KEY = 'midnight_apex_3d_v2';
 
 function loadSave() {
   const defaults = {
-    credits: 1200,
+    credits: 2000,
     bestScore: 0,
     bestDistKm: 0,
-    selectedCar: 'veloce_v12',
-    customs: {}, // { [carId]: { paintHex, rimStyle, glowId, upgrades: {engine,turbo,handling,brakes} } }
+    selectedCar: 'aventador_svj',
+    customs: {},
     settings: { ...DEFAULT_SETTINGS, showTouch: 'auto' },
   };
   try {
     const raw = localStorage.getItem(SAVE_KEY);
     if (!raw) return defaults;
     const parsed = JSON.parse(raw);
-    return {
+    const merged = {
       ...defaults,
       ...parsed,
       settings: { ...defaults.settings, ...(parsed.settings || {}) },
       customs: parsed.customs || {},
     };
+    if (!CARS.some((c) => c.id === merged.selectedCar)) merged.selectedCar = CARS[0].id;
+    return merged;
   } catch {
     return defaults;
   }
@@ -42,17 +44,13 @@ function loadSave() {
 
 const save = loadSave();
 function persist() {
-  try {
-    localStorage.setItem(SAVE_KEY, JSON.stringify(save));
-  } catch {
-    // ignore private-mode storage errors
-  }
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch { /* ignore */ }
 }
 
 function getCarCustom(carId) {
   const spec = CARS.find((c) => c.id === carId) || CARS[0];
   if (!save.customs[carId]) {
-    const paintHex = PAINT_SWATCHES.find((p) => p.id === spec.defaultPaint)?.hex || '#ff5d00';
+    const paintHex = PAINT_SWATCHES.find((p) => p.id === spec.defaultPaint)?.hex || '#ff5500';
     save.customs[carId] = {
       paintHex,
       rimStyle: spec.defaultRim || 'alloy',
@@ -63,7 +61,6 @@ function getCarCustom(carId) {
   return save.customs[carId];
 }
 
-// DOM refs
 const $ = (id) => document.getElementById(id);
 const canvasWrap = $('canvas-wrap');
 const garageUi = $('garage-ui');
@@ -81,10 +78,12 @@ const touchSteerButtons = $('touch-steer-buttons');
 const touchSteerSlider = $('touch-steer-slider');
 const sliderKnob = $('slider-knob');
 const keyHint = $('key-hint');
+const btnNitro = $('btn-nitro');
 
 const isTouchDevice = window.matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 let toastTimer = null;
 let damageTimer = null;
+let lastNitroTapMs = 0;
 
 function showToast(text, color = '#00f0ff', ms = 1150) {
   popupToast.textContent = text;
@@ -92,12 +91,9 @@ function showToast(text, color = '#00f0ff', ms = 1150) {
   popupToast.style.borderColor = color;
   popupToast.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
-    popupToast.hidden = true;
-  }, ms);
+  toastTimer = setTimeout(() => { popupToast.hidden = true; }, ms);
 }
 
-// Audio & 3D Engine
 const sound = new SoundEngine();
 sound.setMuted(Boolean(save.settings.muted));
 
@@ -119,6 +115,26 @@ const engine = new GameEngine(canvasWrap, {
     sound.playNearMiss(combo);
     showToast(`NEAR MISS +${pts}  ×${combo}`, combo >= 4 ? '#ff2ba6' : '#00f0ff', 1000);
   },
+  onShockwave() {
+    sound.playShockwaveBoom();
+    showToast('⚡ SHOCKWAVE! ⚡', '#f04bff', 1200);
+  },
+  onKnockdown({ count }) {
+    sound.playCrash(0.65);
+    showToast(`💥 KNOCKDOWN! +500 (×${count})`, '#ff5cf4', 1100);
+  },
+  onJump() {
+    sound.playJumpLaunch();
+    showToast('🚀 AIRTIME!', '#00f2ff', 900);
+  },
+  onLanding({ pts, airTime }) {
+    sound.playLandingThud();
+    showToast(`AIRTIME ${airTime.toFixed(1)}s  +${pts}`, '#38ef7d', 950);
+  },
+  onPickup({ gold, add }) {
+    sound.playPickup(gold);
+    showToast(gold ? `GOLD NITRO +${add}%` : `NITRO +${add}%`, gold ? '#ffd033' : '#00f2ff', 750);
+  },
   onCrash(severity) {
     sound.playCrash(severity);
     damageFlash.style.opacity = String(Math.min(0.95, 0.35 + severity * 0.6));
@@ -128,8 +144,8 @@ const engine = new GameEngine(canvasWrap, {
   onFinish({ won, reason, time }) {
     const snap = engine.getHudSnapshot();
     const earned = Math.max(
-      100,
-      Math.floor(snap.score * 0.14 + snap.distanceKm * 120 + snap.nearMisses * 60 + (won ? 900 : 0))
+      150,
+      Math.floor(snap.score * 0.14 + snap.distanceKm * 130 + snap.nearMisses * 60 + snap.knockdowns * 120 + (won ? 1000 : 0))
     );
     save.credits += earned;
     const isNewBest = snap.score > save.bestScore;
@@ -144,9 +160,7 @@ const engine = new GameEngine(canvasWrap, {
       $('result-title').textContent = won ? 'VICTORY!' : 'DEFEAT';
       $('result-sub').textContent = won
         ? `Rival beaten in ${time.toFixed(1)}s!`
-        : reason === 'rival_won'
-          ? 'Rival crossed the finish first'
-          : 'Run ended early';
+        : reason === 'rival_won' ? 'Rival crossed the finish first' : 'Run ended early';
     } else {
       $('result-title').textContent = reason === 'crash' ? 'TOTALED' : 'RUN COMPLETE';
       $('result-sub').textContent = `${engine.playerCar.spec.name} · ${THEMES[engine.themeId].name}`;
@@ -154,20 +168,18 @@ const engine = new GameEngine(canvasWrap, {
     $('res-score').textContent = snap.score.toLocaleString();
     $('res-dist').textContent = `${snap.distanceKm.toFixed(2)} km`;
     $('res-speed').textContent = `${snap.maxSpeedKmh} km/h`;
-    $('res-near').textContent = String(snap.nearMisses);
+    $('res-near').textContent = `${snap.nearMisses} / ${snap.knockdowns} KD`;
     $('res-reward').textContent = `+${earned.toLocaleString()} CR`;
     resultModal.hidden = false;
     clearAllInputs();
   },
 });
 
-// Apply initial saved theme, quality, and car
 engine.applyTheme(save.settings.theme);
 engine.setQuality(save.settings.quality);
 
 function loadSelectedCar() {
-  const carId = save.selectedCar;
-  const spec = CARS.find((c) => c.id === carId) || CARS[0];
+  const spec = CARS.find((c) => c.id === save.selectedCar) || CARS[0];
   const cust = getCarCustom(spec.id);
   const glow = UNDERGLOW_COLORS.find((g) => g.id === cust.glowId)?.hex || null;
   engine.setPlayerCar(spec.id, {
@@ -198,9 +210,7 @@ function updateGarageInfoCard(spec, cust) {
   $('garage-credits').textContent = `${save.credits.toLocaleString()} CR`;
 }
 
-// ==================== GARAGE UI BUILDERS ====================
 function renderGarageControls() {
-  // Car selector strip
   const strip = $('car-strip');
   strip.innerHTML = '';
   for (const car of CARS) {
@@ -212,8 +222,7 @@ function renderGarageControls() {
       <div class="cc-meta">${car.badge} · ${car.physics.maxSpeedKmh} km/h</div>
     `;
     btn.addEventListener('click', () => {
-      sound.unlock();
-      sound.playUiClick();
+      sound.unlock(); sound.playUiClick();
       save.selectedCar = car.id;
       persist();
       loadSelectedCar();
@@ -222,7 +231,6 @@ function renderGarageControls() {
     strip.appendChild(btn);
   }
 
-  // Paint swatches
   const cust = getCarCustom(save.selectedCar);
   const paintWrap = $('paint-swatches');
   paintWrap.innerHTML = '';
@@ -241,7 +249,6 @@ function renderGarageControls() {
     paintWrap.appendChild(b);
   }
 
-  // Underglow swatches
   const glowWrap = $('glow-swatches');
   glowWrap.innerHTML = '';
   for (const gl of UNDERGLOW_COLORS) {
@@ -259,7 +266,6 @@ function renderGarageControls() {
     glowWrap.appendChild(b);
   }
 
-  // Rim chips
   const rimWrap = $('rim-chips');
   rimWrap.innerHTML = '';
   for (const r of RIM_STYLES) {
@@ -276,16 +282,14 @@ function renderGarageControls() {
     rimWrap.appendChild(b);
   }
 
-  // Tune grid
   const tuneWrap = $('tune-grid');
   tuneWrap.innerHTML = '';
-  const tuneDefs = [
+  for (const td of [
     { key: 'engine', label: 'ENGINE' },
     { key: 'turbo', label: 'TURBO / NOS' },
     { key: 'handling', label: 'HANDLING' },
     { key: 'brakes', label: 'BRAKES' },
-  ];
-  for (const td of tuneDefs) {
+  ]) {
     const lvl = cust.upgrades[td.key] || 0;
     const maxed = lvl >= 3;
     const cost = maxed ? 0 : UPGRADE_COSTS[lvl + 1];
@@ -310,7 +314,6 @@ function renderGarageControls() {
     tuneWrap.appendChild(card);
   }
 
-  // Modes
   const modeWrap = $('mode-cards');
   modeWrap.innerHTML = '';
   for (const m of MODES) {
@@ -329,9 +332,8 @@ function renderGarageControls() {
   const activeMode = MODES.find((m) => m.id === save.settings.mode) || MODES[0];
   $('race-mode-label').textContent = activeMode.name;
 
-  // Themes
   const themeWrap = $('theme-chips');
-  themeWrap.innerHTML = '<span style="font-size:9px;font-weight:800;color:rgba(255,255,255,0.6);margin-right:4px">TIME</span>';
+  themeWrap.innerHTML = '<span style="font-size:9px;font-weight:800;color:rgba(255,255,255,0.6);margin-right:4px">TRACK</span>';
   for (const key of Object.keys(THEMES)) {
     const t = THEMES[key];
     const b = document.createElement('button');
@@ -350,8 +352,8 @@ function renderGarageControls() {
 }
 
 function updateThemeQuickIcon() {
-  const icons = { night: '🌙', sunset: '🌅', dawn: '🌄' };
-  $('btn-theme-quick').textContent = icons[save.settings.theme] || '🌙';
+  const icons = { night: '🌃', sunset: '🌴', dawn: '🏔️' };
+  $('btn-theme-quick').textContent = icons[save.settings.theme] || '🌃';
 }
 
 function updateMuteIcons() {
@@ -360,7 +362,6 @@ function updateMuteIcons() {
   $('btn-mute-race').textContent = icon;
 }
 
-// Dock tabs
 document.querySelectorAll('.tab-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
     sound.unlock(); sound.playUiClick();
@@ -371,7 +372,6 @@ document.querySelectorAll('.tab-btn').forEach((btn) => {
   });
 });
 
-// Custom .GLB model uploader
 $('glb-input').addEventListener('change', async (e) => {
   const file = e.target.files?.[0];
   if (!file) return;
@@ -392,7 +392,6 @@ $('glb-input').addEventListener('change', async (e) => {
   e.target.value = '';
 });
 
-// Quick header actions
 $('btn-theme-quick').addEventListener('click', () => {
   sound.unlock(); sound.playUiClick();
   const order = ['night', 'sunset', 'dawn'];
@@ -425,7 +424,6 @@ $('btn-fullscreen').addEventListener('click', () => {
   }
 });
 
-// Settings modal
 function syncSettingsUI() {
   document.querySelectorAll('#set-quality button').forEach((b) => {
     b.classList.toggle('active', b.dataset.val === save.settings.quality);
@@ -449,21 +447,10 @@ function syncSettingsUI() {
   engine.input.autoGas = save.settings.autoGas;
 }
 
-$('btn-settings').addEventListener('click', () => {
-  sound.unlock(); sound.playUiClick();
-  syncSettingsUI();
-  settingsModal.hidden = false;
-});
-$('btn-close-settings').addEventListener('click', () => {
-  sound.playUiClick();
-  settingsModal.hidden = true;
-});
+$('btn-settings').addEventListener('click', () => { sound.unlock(); sound.playUiClick(); syncSettingsUI(); settingsModal.hidden = false; });
+$('btn-close-settings').addEventListener('click', () => { sound.playUiClick(); settingsModal.hidden = true; });
 document.querySelectorAll('#set-quality button').forEach((b) => {
-  b.addEventListener('click', () => {
-    save.settings.quality = b.dataset.val;
-    engine.setQuality(b.dataset.val);
-    persist(); syncSettingsUI();
-  });
+  b.addEventListener('click', () => { save.settings.quality = b.dataset.val; engine.setQuality(b.dataset.val); persist(); syncSettingsUI(); });
 });
 document.querySelectorAll('#set-control button').forEach((b) => {
   b.addEventListener('click', () => {
@@ -474,34 +461,26 @@ document.querySelectorAll('#set-control button').forEach((b) => {
     persist(); syncSettingsUI();
   });
 });
-$('set-autogas').addEventListener('click', () => {
-  save.settings.autoGas = !save.settings.autoGas;
-  persist(); syncSettingsUI();
-});
+$('set-autogas').addEventListener('click', () => { save.settings.autoGas = !save.settings.autoGas; persist(); syncSettingsUI(); });
 $('set-showtouch').addEventListener('click', () => {
   const order = ['auto', 'on', 'off'];
   save.settings.showTouch = order[(order.indexOf(save.settings.showTouch) + 1) % order.length];
   persist(); syncSettingsUI();
 });
 
-// ==================== GARAGE ORBIT DRAG ====================
-let draggingGarage = false;
-let lastDragX = 0;
-let lastDragY = 0;
+// Garage 360° orbit drag
+let draggingGarage = false, lastDragX = 0, lastDragY = 0;
 canvasWrap.addEventListener('pointerdown', (e) => {
   if (engine.state !== 'garage') return;
   draggingGarage = true;
   engine.garageAutoSpin = false;
-  lastDragX = e.clientX;
-  lastDragY = e.clientY;
+  lastDragX = e.clientX; lastDragY = e.clientY;
   canvasWrap.setPointerCapture?.(e.pointerId);
 });
 canvasWrap.addEventListener('pointermove', (e) => {
   if (!draggingGarage || engine.state !== 'garage') return;
-  const dx = e.clientX - lastDragX;
-  const dy = e.clientY - lastDragY;
-  lastDragX = e.clientX;
-  lastDragY = e.clientY;
+  const dx = e.clientX - lastDragX, dy = e.clientY - lastDragY;
+  lastDragX = e.clientX; lastDragY = e.clientY;
   engine.garageTargetYaw -= dx * 0.009;
   engine.garagePitch = Math.max(0.08, Math.min(0.62, engine.garagePitch + dy * 0.004));
 });
@@ -509,7 +488,6 @@ const endGarageDrag = () => { draggingGarage = false; };
 canvasWrap.addEventListener('pointerup', endGarageDrag);
 canvasWrap.addEventListener('pointercancel', endGarageDrag);
 
-// ==================== RACE FLOW ====================
 function beginRace() {
   sound.unlock(); sound.playUiClick();
   const cust = getCarCustom(save.selectedCar);
@@ -545,27 +523,18 @@ $('btn-replay').addEventListener('click', beginRace);
 $('btn-restart-pause').addEventListener('click', beginRace);
 $('btn-garage-pause').addEventListener('click', goGarage);
 $('btn-garage-res').addEventListener('click', goGarage);
-$('btn-cam').addEventListener('click', () => {
-  sound.unlock(); sound.playUiClick();
-  showToast(engine.cycleCamera(), '#00f0ff', 900);
-});
+$('btn-cam').addEventListener('click', () => { sound.unlock(); sound.playUiClick(); showToast(engine.cycleCamera(), '#00f0ff', 900); });
 $('btn-pause').addEventListener('click', () => {
   if (engine.state === 'racing' || engine.state === 'countdown') {
-    engine.pause();
-    clearAllInputs();
-    pauseModal.hidden = false;
+    engine.pause(); clearAllInputs(); pauseModal.hidden = false;
   }
 });
-$('btn-resume').addEventListener('click', () => {
-  pauseModal.hidden = true;
-  engine.resume();
-});
+$('btn-resume').addEventListener('click', () => { pauseModal.hidden = true; engine.resume(); });
 
-// ==================== INPUT MANAGER (Keyboard + Multi-touch Pointer + Slider + Tilt) ====================
+// Input Manager + Asphalt 9 Shockwave Double-Tap!
 const keys = new Set();
 const touchHeld = { left: new Set(), right: new Set(), gas: new Set(), brake: new Set(), nitro: new Set() };
-let sliderSteer = 0;
-let tiltSteer = 0;
+let sliderSteer = 0, tiltSteer = 0;
 
 function clearAllInputs() {
   keys.clear();
@@ -573,10 +542,16 @@ function clearAllInputs() {
   sliderSteer = 0;
   document.querySelectorAll('.t-btn.pressed').forEach((el) => el.classList.remove('pressed'));
   sliderKnob.style.left = '50%';
-  engine.input.gas = 0;
-  engine.input.brake = 0;
-  engine.input.steer = 0;
-  engine.input.nitro = false;
+  engine.input.gas = 0; engine.input.brake = 0; engine.input.steer = 0; engine.input.nitro = false;
+}
+
+function handleNitroTap() {
+  const now = performance.now();
+  // Double-tap within 380ms OR single-tap when Nitro bar is 98%+ FULL unleashes Purple SHOCKWAVE!
+  if (now - lastNitroTapMs < 380 || engine.nitro >= (engine.nitroMax || 100) * 0.96) {
+    engine.triggerShockwaveAttempt();
+  }
+  lastNitroTapMs = now;
 }
 
 function bindHoldButton(id, action) {
@@ -587,6 +562,7 @@ function bindHoldButton(id, action) {
     touchHeld[action].add(e.pointerId);
     btn.classList.add('pressed');
     btn.setPointerCapture?.(e.pointerId);
+    if (action === 'nitro') handleNitroTap();
   };
   const onUp = (e) => {
     touchHeld[action].delete(e.pointerId);
@@ -603,7 +579,6 @@ bindHoldButton('btn-gas', 'gas');
 bindHoldButton('btn-brake', 'brake');
 bindHoldButton('btn-nitro', 'nitro');
 
-// Drag-steer slider
 let sliderPtr = null;
 const sliderTrack = touchSteerSlider.querySelector('.slider-track');
 const updateSlider = (clientX) => {
@@ -612,26 +587,12 @@ const updateSlider = (clientX) => {
   sliderSteer = norm;
   sliderKnob.style.left = `${(norm * 0.5 + 0.5) * 100}%`;
 };
-sliderTrack.addEventListener('pointerdown', (e) => {
-  e.preventDefault(); sound.unlock();
-  sliderPtr = e.pointerId;
-  sliderTrack.setPointerCapture?.(e.pointerId);
-  updateSlider(e.clientX);
-});
-sliderTrack.addEventListener('pointermove', (e) => {
-  if (e.pointerId === sliderPtr) updateSlider(e.clientX);
-});
-const endSlider = (e) => {
-  if (e.pointerId === sliderPtr) {
-    sliderPtr = null;
-    sliderSteer = 0;
-    sliderKnob.style.left = '50%';
-  }
-};
+sliderTrack.addEventListener('pointerdown', (e) => { e.preventDefault(); sound.unlock(); sliderPtr = e.pointerId; sliderTrack.setPointerCapture?.(e.pointerId); updateSlider(e.clientX); });
+sliderTrack.addEventListener('pointermove', (e) => { if (e.pointerId === sliderPtr) updateSlider(e.clientX); });
+const endSlider = (e) => { if (e.pointerId === sliderPtr) { sliderPtr = null; sliderSteer = 0; sliderKnob.style.left = '50%'; } };
 sliderTrack.addEventListener('pointerup', endSlider);
 sliderTrack.addEventListener('pointercancel', endSlider);
 
-// Optional Gyro/Tilt steering (landscape friendly)
 window.addEventListener('deviceorientation', (e) => {
   if (save.settings.control !== 'tilt' || engine.state !== 'racing') return;
   const isLandscape = window.innerWidth > window.innerHeight;
@@ -640,15 +601,14 @@ window.addEventListener('deviceorientation', (e) => {
   tiltSteer = Math.max(-1, Math.min(1, (raw * sign) / 22));
 });
 
-// Keyboard controls
 window.addEventListener('keydown', (e) => {
-  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
-    e.preventDefault();
-  }
+  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
   keys.add(e.code);
   if (e.repeat) return;
   sound.unlock();
-  if (e.code === 'KeyC' && (engine.state === 'racing' || engine.state === 'countdown')) {
+  if (e.code === 'Space' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+    handleNitroTap();
+  } else if (e.code === 'KeyC' && (engine.state === 'racing' || engine.state === 'countdown')) {
     showToast(engine.cycleCamera(), '#00f0ff', 900);
   } else if ((e.code === 'KeyP' || e.code === 'Escape') && (engine.state === 'racing' || engine.state === 'countdown')) {
     engine.pause(); clearAllInputs(); pauseModal.hidden = false;
@@ -682,20 +642,18 @@ function syncInputState() {
   engine.input.autoGas = save.settings.autoGas;
 }
 
-// Auto-pause on tab hide / phone notification so car never crashes while away!
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     clearAllInputs();
     if (engine.state === 'racing' || engine.state === 'countdown') {
-      engine.pause();
-      pauseModal.hidden = false;
+      engine.pause(); pauseModal.hidden = false;
     }
   }
 });
 window.addEventListener('blur', clearAllInputs);
 window.addEventListener('resize', () => engine.resize());
 
-// ==================== HUD UPDATER ====================
+// HUD
 const rpmArc = $('rpm-arc');
 const hudSpeed = $('hud-speed');
 const hudGear = $('hud-gear');
@@ -707,24 +665,29 @@ const lifeEls = Array.from(document.querySelectorAll('#hud-lives .life'));
 
 function updateHud(snap) {
   if (!snap) return;
-  const spd = Math.round(snap.speedKmh);
-  hudSpeed.textContent = String(spd);
+  hudSpeed.textContent = String(Math.round(snap.speedKmh));
   hudGear.textContent = String(snap.gear);
   hudScore.textContent = snap.score.toLocaleString();
   hudDist.textContent = `${snap.distanceKm.toFixed(2)} km`;
 
-  // Arc SVG length ~282
   const arcOffset = 282 * (1 - Math.max(0, Math.min(1, snap.rpmNorm)));
   rpmArc.setAttribute('stroke-dashoffset', arcOffset.toFixed(1));
-  rpmArc.setAttribute('stroke', snap.nitroActive ? '#00f0ff' : snap.rpmNorm > 0.86 ? '#ff3144' : '#38ef7d');
+  rpmArc.setAttribute('stroke', snap.nitroLevel === 2 ? '#e240ff' : snap.nitroLevel === 1 ? '#00f0ff' : snap.rpmNorm > 0.86 ? '#ff3144' : '#38ef7d');
 
   const nPct = (snap.nitro / Math.max(1, snap.nitroMax)) * 100;
   hudNitro.style.width = `${Math.max(0, Math.min(100, nPct))}%`;
+  hudNitro.style.background = snap.nitroLevel === 2
+    ? 'linear-gradient(90deg, #b829ff, #ff4df0)'
+    : snap.shockwaveReady
+      ? 'linear-gradient(90deg, #00e5ff, #e240ff)'
+      : 'linear-gradient(90deg, #0088ff, #00f0ff)';
 
-  // Lives
+  btnNitro.classList.toggle('shock-ready', Boolean(snap.shockwaveReady));
+  btnNitro.classList.toggle('shock-active', snap.nitroLevel === 2);
+  btnNitro.textContent = snap.nitroLevel === 2 ? 'WAVE' : snap.shockwaveReady ? '2×NOS' : 'NOS';
+
   lifeEls.forEach((el, i) => el.classList.toggle('active', i < snap.lives));
 
-  // Combo
   if (snap.combo > 1) {
     comboPill.hidden = false;
     comboPill.textContent = `×${snap.combo} COMBO`;
@@ -732,7 +695,6 @@ function updateHud(snap) {
     comboPill.hidden = true;
   }
 
-  // Duel bar
   if (snap.mode === 'duel') {
     const gap = Math.round(snap.duelGapM);
     const gapEl = $('duel-gap');
@@ -744,13 +706,14 @@ function updateHud(snap) {
     $('duel-rival-dot').style.left = `${(snap.rivalProgress * 100).toFixed(1)}%`;
   }
 
-  // Speed lines & Nitro vignette
-  const slAlpha = snap.state === 'racing' ? Math.max(0, Math.min(0.85, (snap.speedKmh - 205) / 170 + (snap.nitroActive ? 0.35 : 0))) : 0;
+  const slAlpha = snap.state === 'racing'
+    ? Math.max(0, Math.min(0.92, (snap.speedKmh - 205) / 170 + (snap.nitroLevel === 2 ? 0.55 : snap.nitroLevel === 1 ? 0.30 : 0)))
+    : 0;
   speedLines.style.opacity = slAlpha.toFixed(2);
-  nitroVignette.style.opacity = snap.nitroActive && snap.state === 'racing' ? '0.9' : '0';
+  nitroVignette.classList.toggle('shockwave', snap.nitroLevel === 2);
+  nitroVignette.style.opacity = snap.nitroLevel > 0 && snap.state === 'racing' ? (snap.nitroLevel === 2 ? '1' : '0.82') : '0';
 }
 
-// ==================== MAIN LOOP ====================
 let lastTs = performance.now();
 function loop(ts) {
   const rawDt = Math.max(0, (ts - lastTs) / 1000);
@@ -763,14 +726,16 @@ function loop(ts) {
     rpmNorm: snap?.rpmNorm || 0.14,
     throttle: snap?.throttle || 0,
     gear: snap?.gear || 1,
-    nitroActive: Boolean(snap?.nitroActive),
+    nitroLevel: snap?.nitroLevel || 0,
     driftAmount: snap?.driftAmount || 0,
+    speedKmh: snap?.speedKmh || 0,
+    inTunnel: Boolean(snap?.inTunnel),
+    airborne: Boolean(snap?.airborne),
     dt: Math.min(rawDt, 0.05),
   });
   requestAnimationFrame(loop);
 }
 
-// Initialize & start
 loadSelectedCar();
 renderGarageControls();
 updateThemeQuickIcon();
@@ -778,7 +743,5 @@ updateMuteIcons();
 syncSettingsUI();
 engine.enterGarage();
 
-// Expose tiny read-only/debug hook for automated QA inspection
 window.__APEX__ = { engine, save, beginRace, goGarage, loadSelectedCar, renderGarageControls };
-
 requestAnimationFrame(loop);

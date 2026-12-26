@@ -97,8 +97,11 @@ html, body {
   z-index: 2;
   pointer-events: none;
   opacity: 0;
-  background: radial-gradient(circle at 50% 50%, transparent 52%, rgba(0, 196, 255, 0.34) 100%);
+  background: radial-gradient(circle at 50% 50%, transparent 50%, rgba(0, 196, 255, 0.36) 100%);
   transition: opacity 0.2s ease;
+}
+#nitro-vignette.shockwave {
+  background: radial-gradient(circle at 50% 50%, transparent 44%, rgba(224, 48, 255, 0.56) 100%);
 }
 
 .overlay {
@@ -337,14 +340,18 @@ html, body {
   display: block;
 }
 
-/* Car Selector Strip */
+/* Car Selector Strip (8 Iconic Cars, smooth horizontal scroll!) */
 .car-strip {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(112px, 1fr));
+  display: flex;
   gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(0, 240, 255, 0.4) transparent;
 }
 .car-card {
   position: relative;
+  flex: 0 0 132px;
   border-radius: 10px;
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: rgba(255, 255, 255, 0.05);
@@ -901,11 +908,21 @@ html, body {
 .t-btn.nitro {
   width: 68px;
   height: 44px;
-  font-size: 13px;
-  letter-spacing: 0.1em;
+  font-size: 12px;
+  letter-spacing: 0.08em;
   border-color: rgba(0, 240, 255, 0.78);
   background: rgba(0, 125, 220, 0.45);
   box-shadow: 0 0 14px rgba(0, 240, 255, 0.25);
+}
+.t-btn.nitro.shock-ready {
+  border-color: #f04bff;
+  background: linear-gradient(135deg, rgba(0, 195, 255, 0.55), rgba(212, 36, 255, 0.65));
+  box-shadow: 0 0 18px rgba(224, 64, 255, 0.75);
+}
+.t-btn.nitro.shock-active {
+  border-color: #fff;
+  background: linear-gradient(135deg, #c218ff, #ff28b4);
+  box-shadow: 0 0 24px rgba(255, 50, 220, 0.95);
 }
 
 .touch-slider-wrap {
@@ -1094,7 +1111,7 @@ html, body {
     grid-row: 3 / 4;
   }
   .race-btn { width: 100%; min-height: 48px; }
-  .car-strip { grid-template-columns: repeat(2, 1fr); }
+  .car-card { flex: 0 0 124px; }
   .tune-grid { grid-template-columns: repeat(2, 1fr); }
   .speed-cluster {
     left: 50%;
