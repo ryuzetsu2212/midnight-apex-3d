@@ -619,8 +619,8 @@ $('btn-resume').addEventListener('click', () => { pauseModal.hidden = true; engi
 
 const WARP_CYCLE = [
   { id: 'drift',    label: '📍 DRIFT PARK' },
+  { id: 'touge',    label: '📍 TOUGE PASS' },
   { id: 'ring',     label: '📍 APEX RING' },
-  { id: 'stunt',    label: '📍 STUNT PLAZA' },
   { id: 'downtown', label: '📍 DOWNTOWN' },
 ];
 let warpIdx = 0;
@@ -805,8 +805,8 @@ function drawMinimap(ow) {
   ctx.fillStyle = 'rgba(255, 43, 166, 0.22)';
   ctx.fillRect(153 * scale, 153 * scale, 254 * scale, 254 * scale);
 
-  // Neon Stunt Plaza highlight pad (NW quadrant)
-  ctx.fillStyle = 'rgba(0, 240, 255, 0.16)';
+  // Mount Akina Touge mountain pass highlight (NW quadrant)
+  ctx.fillStyle = 'rgba(42, 220, 115, 0.24)';
   ctx.fillRect(-407 * scale, -407 * scale, 254 * scale, 254 * scale);
 
   // Road grid lines

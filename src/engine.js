@@ -568,12 +568,14 @@ export class GameEngine {
   teleportOpenWorld(spot = 'drift') {
     if (this.mode !== 'openworld') return;
     const spots = {
-      downtown: { x: 0,    z: 42,   h: 0,            label: 'TOKYO DOWNTOWN' },
+      downtown: { x: 0,    z: 42,   h: 0,              label: 'TOKYO DOWNTOWN' },
       drift:    { x: 280,  z: 280,  h: Math.PI * 0.25, label: 'HARBOR DRIFT PARK' },
-      ring:     { x: 420,  z: 120,  h: 0,            label: 'APEX RING EXPRESSWAY' },
-      stunt:    { x: -280, z: -200, h: 0,            label: 'NEON STUNT PLAZA' },
+      touge:    { x: -280, z: -200, h: 0,              label: 'MOUNT AKINA TOUGE' },
+      stunt:    { x: -280, z: -200, h: 0,              label: 'MOUNT AKINA TOUGE' },
+      ring:     { x: 420,  z: 120,  h: 0,              label: 'APEX RING EXPRESSWAY' },
     };
     const s = spots[spot] || spots.drift;
+    const gy = this.openWorld.getGroundHeight(s.x, s.z);
     this.owX = s.x;
     this.owZ = s.z;
     this.owHeading = s.h;
@@ -581,12 +583,12 @@ export class GameEngine {
     this.owVx = 0;
     this.owVz = 0;
     this.owYawRate = 0;
-    this.playerY = 0;
+    this.playerY = gy;
     this.playerVy = 0;
     this.airborne = false;
     this.owCamPosX = s.x + Math.sin(s.h) * 6.5;
     this.owCamPosZ = s.z + Math.cos(s.h) * 6.5;
-    this.owCamPosY = 2.6;
+    this.owCamPosY = gy + 2.6;
     this.owLastDistrict = s.label;
     this.cb.onDistrict?.(s.label);
   }
@@ -1775,11 +1777,16 @@ export class GameEngine {
       }
     }
 
-    // 3D City Stunt Ramps + Realistic Ballistic Airtime Pitch/Roll & Suspension Landing!
+    // 3D Terrain Elevation (Mount Akina Touge!) + Stunt Ramps + Ballistic Airtime & Suspension Landing!
+    const groundY = this.openWorld.getGroundHeight(this.owX, this.owZ);
+    const gNorm = groundY > 0.02 ? this.openWorld.getGroundNormal(this.owX, this.owZ) : { x: 0, y: 1, z: 0 };
+    const slopePitch = -(gNorm.x * nfx + gNorm.z * nfz);
+    const slopeRoll = (gNorm.x * nrx + gNorm.z * nrz);
+
     const rampHit = !this.airborne ? this.openWorld.sampleRamp(this.owX, this.owZ) : null;
-    if (rampHit && fwdSpeed > 6 && this.playerY <= rampHit.y + 0.65) {
+    if (rampHit && fwdSpeed > 6 && this.playerY <= rampHit.y + 0.75) {
       this.onRamp = true;
-      this.playerY = rampHit.y;
+      this.playerY = Math.max(groundY, rampHit.y);
       this.suspY *= 0.65;
       if (rampHit.rel >= rampHit.ramp.length - 2.2) {
         this.onRamp = false;
@@ -1788,12 +1795,12 @@ export class GameEngine {
         let launchRoll = this.steerVisual * 0.28 + rampHit.lx * 0.11;
         if (Math.abs(launchRoll) < 0.14) launchRoll = (rampHit.lx >= 0 ? 1 : -1) * 0.17;
         this.airRoll = Math.max(-0.34, Math.min(0.34, launchRoll));
-        this.playerVy = Math.min(10.5, Math.max(4.8, 3.8 + fwdSpeed * 0.075));
+        this.playerVy = Math.min(11.2, Math.max(5.0, 4.0 + fwdSpeed * 0.078));
         this.nitro = Math.min(this.nitroMax, this.nitro + 18);
         this.cb.onJump?.();
       }
     } else {
-      if (this.onRamp && !this.airborne && this.playerY > 0.05) {
+      if (this.onRamp && !this.airborne && this.playerY > groundY + 0.08) {
         this.airborne = true;
         this.airTime = 0;
         this.airRoll = Math.max(-0.30, Math.min(0.30, this.steerVisual * 0.28 || 0.15));
@@ -1806,10 +1813,10 @@ export class GameEngine {
       this.airTime += dt;
       this.playerVy -= 35.0 * dt;
       this.playerY += this.playerVy * dt;
-      if (this.playerY <= 0) {
+      if (this.playerY <= groundY) {
         const impactVy = Math.abs(this.playerVy);
         const impactStrength = Math.max(0.45, Math.min(1.25, impactVy / 13.0));
-        this.playerY = 0;
+        this.playerY = groundY;
         this.playerVy = 0;
         this.airborne = false;
         this.suspVy = -Math.min(5.2, impactVy * 0.38);
@@ -1823,7 +1830,7 @@ export class GameEngine {
         }
         for (let k = 0; k < 12; k++) {
           this._spawnSpark(
-            this.owX + (Math.random() - 0.5) * 1.6, 0.12, this.owZ + (Math.random() - 0.5) * 1.6,
+            this.owX + (Math.random() - 0.5) * 1.6, groundY + 0.14, this.owZ + (Math.random() - 0.5) * 1.6,
             (Math.random() - 0.5) * 8, 1.5 + Math.random() * 3.0, (Math.random() - 0.5) * 8,
             '#ffd26a'
           );
@@ -1831,6 +1838,7 @@ export class GameEngine {
         this.cb.onLanding?.({ pts, airTime: this.airTime, impactStrength });
       }
     } else {
+      if (!this.onRamp) this.playerY = groundY;
       const suspAcc = -68 * this.suspY - 11.8 * this.suspVy;
       this.suspVy += suspAcc * dt;
       this.suspY = Math.max(-0.26, Math.min(0.12, this.suspY + this.suspVy * dt));
@@ -1842,7 +1850,7 @@ export class GameEngine {
       this.suspRoll = Math.max(-0.18, Math.min(0.18, this.suspRoll + this.suspRollV * dt));
     }
 
-    // Drift Scoring, Tire Smoke & Nitro Recharge (CarX Street Signature!)
+    // Drift Scoring, Tire Smoke, Persistent Dual Rubber Skidmarks & Nitro Recharge!
     const curSpd = Math.hypot(this.owVx, this.owVz);
     this.speedMs = curSpd;
     const speedKmh = curSpd * 3.6;
@@ -1858,13 +1866,21 @@ export class GameEngine {
       this.owDriftPoints += rate * dt;
       this.owDriftTimer = 1.25;
       this.nitro = Math.min(this.nitroMax, this.nitro + 14.5 * dt);
-      // Thick dual rear tire smoke plumes in world coordinates!
+      const rearX = this.owX - nfx * 1.45;
+      const rearZ = this.owZ - nfz * 1.45;
+      const velYaw = Math.atan2(-this.owVx, -this.owVz);
+      // Paint real dark rubber tire skidmarks behind BOTH rear wheels on the asphalt!
+      this._skidAcc = (this._skidAcc || 0) + dt;
+      if (this._skidAcc >= 0.022) {
+        this._skidAcc = 0;
+        for (const side of [-0.78, 0.78]) {
+          this.openWorld.addSkidMark(rearX + nrx * side, groundY, rearZ + nrz * side, velYaw);
+        }
+      }
       if (Math.random() < 0.85) {
-        const rearX = this.owX - nfx * 1.45;
-        const rearZ = this.owZ - nfz * 1.45;
         for (const side of [-0.82, 0.82]) {
           this._spawnSmoke(
-            rearX + nrx * side, 0.18, rearZ + nrz * side,
+            rearX + nrx * side, groundY + 0.18, rearZ + nrz * side,
             (Math.random() - 0.5) * 2.0, 0.9 + Math.random() * 0.7, (Math.random() - 0.5) * 2.0
           );
         }
@@ -1881,20 +1897,21 @@ export class GameEngine {
       }
     }
 
-    // Expressive Chassis Body Tilt & Wheel Spin
+    // Expressive Chassis Body Tilt (including 3D Mountain Touge Hill Slope Pitch & Camber!)
     this.steerVisual += (this.steerSmooth - this.steerVisual) * (1 - Math.exp(-13 * dt));
     const targetRoll = this.airborne
       ? this.airRoll
-      : Math.max(-0.18, Math.min(0.18, this.steerVisual * 0.11 + (latSpeed * 0.008)));
+      : Math.max(-0.24, Math.min(0.24, this.steerVisual * 0.11 + (latSpeed * 0.008) + slopeRoll * 0.85));
     const targetPitch = this.airborne
       ? Math.max(-0.36, Math.min(0.40, this.playerVy * 0.044))
       : this.onRamp
         ? 0.34
-        : (braking ? -0.095 : this.nitroLevel === 2 ? 0.075 : this.nitroLevel === 1 ? 0.052 : throttle * 0.028);
+        : Math.max(-0.32, Math.min(0.32, slopePitch * 0.92 + (braking ? -0.095 : this.nitroLevel === 2 ? 0.075 : this.nitroLevel === 1 ? 0.052 : throttle * 0.028)));
     this.bodyRoll += (targetRoll - this.bodyRoll) * (1 - Math.exp(-(this.airborne ? 6.5 : 11.5) * dt));
     this.bodyPitch += (targetPitch - this.bodyPitch) * (1 - Math.exp(-(this.airborne ? 9.5 : 10.5) * dt));
 
-    const renderY = Math.max(0, this.playerY) + (this.airborne ? 0 : this.suspY);
+    const renderY = Math.max(groundY, this.playerY) + (this.airborne ? 0 : this.suspY);
+    const heightAboveGround = Math.max(0, renderY - groundY);
     this.playerCar.root.position.set(this.owX, renderY, this.owZ);
     this.playerCar.root.rotation.set(0, this.owHeading, 0);
     this.playerCar.bodyTilt.rotation.set(
@@ -1902,10 +1919,10 @@ export class GameEngine {
       0,
       this.bodyRoll + (this.airborne ? 0 : this.suspRoll)
     );
-    this.playerCar.shadow.position.y = 0.015 - renderY;
-    const shScale = Math.max(0.42, 1.0 - Math.max(0, this.playerY) * 0.14);
+    this.playerCar.shadow.position.y = 0.015 - heightAboveGround;
+    const shScale = Math.max(0.42, 1.0 - heightAboveGround * 0.14);
     this.playerCar.shadow.scale.set(shScale, shScale, 1);
-    this.playerCar.underglow.position.y = 0.025 - renderY;
+    this.playerCar.underglow.position.y = 0.025 - heightAboveGround;
     this.playerCar.spinWheels(fwdSpeed * dt, -this.steerVisual * 0.36);
     this.playerCar.setNitro(this.nitroLevel, this.time);
     this.playerCar.setBraking(braking || handbrake);
@@ -2003,13 +2020,13 @@ export class GameEngine {
       const dist = (this.camMode === 0 ? 6.4 : 8.4) + nDist + (isDrifting ? 0.65 : 0);
       const tCamX = this.owX - cfx * dist;
       const tCamZ = this.owZ - cfz * dist;
-      const tCamY = (this.camMode === 0 ? 2.48 : 3.55) + Math.max(0, this.playerY) * 0.52 + this.suspY * 0.45;
+      const tCamY = groundY + (this.camMode === 0 ? 2.48 : 3.55) + heightAboveGround * 0.52 + this.suspY * 0.45;
       const blend = 1 - Math.exp(-8.5 * dt);
       this.owCamPosX += (tCamX - this.owCamPosX) * blend;
       this.owCamPosY += (tCamY - this.owCamPosY) * blend;
       this.owCamPosZ += (tCamZ - this.owCamPosZ) * blend;
       this.camera.position.set(this.owCamPosX + sx, this.owCamPosY + sy, this.owCamPosZ);
-      this.camera.lookAt(this.owX + cfx * 16, Math.max(0, this.playerY) * 0.5 + 0.72, this.owZ + cfz * 16);
+      this.camera.lookAt(this.owX + cfx * 16, groundY + heightAboveGround * 0.5 + 0.78, this.owZ + cfz * 16);
     }
 
     this.renderer.render(this.scene, this.camera);

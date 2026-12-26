@@ -708,3 +708,325 @@ export function createWheelTireTexture() {
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
+
+/**
+ * 1024x1024 PBR Wet Tokyo Urban Avenue (Albedo + Puddle RoughnessMap + Subtle Neon Reflection EmissiveMap!)
+ */
+export function createCityAvenuePBR() {
+  const S = 1024;
+  const rng = mulberry32(8123);
+
+  // 1. Albedo Map (deep charcoal wet asphalt, tar seams, worn tire tracks, crisp double amber & dashed lanes)
+  const c = document.createElement('canvas');
+  c.width = S; c.height = S;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#11151f';
+  ctx.fillRect(0, 0, S, S);
+
+  // Subtle asphalt tonal variation & concrete drainage gutters on far left/right
+  ctx.fillStyle = '#1b202d';
+  ctx.fillRect(0, 0, 28, S);
+  ctx.fillRect(S - 28, 0, 28, S);
+
+  // Glossy dark worn tire tracks in all 4 lanes
+  for (const lx of [145, 385, 639, 879]) {
+    for (const wo of [-42, 42]) {
+      const g = ctx.createLinearGradient(lx + wo - 28, 0, lx + wo + 28, 0);
+      g.addColorStop(0, 'rgba(5,7,12,0)');
+      g.addColorStop(0.5, 'rgba(4,6,10,0.62)');
+      g.addColorStop(1, 'rgba(5,7,12,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(lx + wo - 28, 0, 56, S);
+    }
+  }
+
+  // Fine asphalt stone grain
+  for (let i = 0; i < 36000; i++) {
+    const x = rng() * S;
+    const y = rng() * S;
+    const v = 14 + Math.floor(rng() * 34);
+    ctx.fillStyle = `rgba(${v},${v + 2},${v + 7},0.28)`;
+    ctx.fillRect(x, y, 2, 2);
+  }
+
+  // Subtle transverse asphalt tar expansion seams
+  ctx.fillStyle = 'rgba(6, 8, 12, 0.55)';
+  for (let y = 120; y < S; y += 256) {
+    ctx.fillRect(28, y, S - 56, 3);
+  }
+
+  // Outer solid white lines + subtle red/white racing gutter ticks
+  ctx.fillStyle = 'rgba(232, 242, 255, 0.85)';
+  ctx.fillRect(32, 0, 8, S);
+  ctx.fillRect(S - 40, 0, 8, S);
+
+  // Double bright amber-gold center divider
+  ctx.fillStyle = '#ffbe2e';
+  ctx.fillRect(S / 2 - 11, 0, 8, S);
+  ctx.fillRect(S / 2 + 3, 0, 8, S);
+
+  // Dashed lane lines + glowing cat's-eye road studs
+  ctx.fillStyle = 'rgba(238, 246, 255, 0.86)';
+  for (let y = 32; y < S; y += 170) {
+    ctx.fillRect(262, y, 8, 86);
+    ctx.fillRect(S - 270, y, 8, 86);
+  }
+  ctx.fillStyle = '#6cf4ff';
+  for (let y = 128; y < S; y += 256) {
+    ctx.beginPath();
+    ctx.arc(266, y, 5, 0, Math.PI * 2);
+    ctx.arc(S - 266, y, 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = '#ffd046';
+  for (let y = 64; y < S; y += 256) {
+    ctx.beginPath();
+    ctx.arc(S / 2, y, 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 2. Roughness Map (bright = dry rough asphalt 0.72, dark organic puddles = mirror-wet 0.08!)
+  const rc = document.createElement('canvas');
+  rc.width = 512; rc.height = 512;
+  const rctx = rc.getContext('2d');
+  rctx.fillStyle = '#b4b4b4'; // ~0.70 dry/damp base so roads look dark charcoal, NOT washed-out blue!
+  rctx.fillRect(0, 0, 512, 512);
+  // Organic shimmering rain puddles along lanes & gutters
+  for (let i = 0; i < 42; i++) {
+    const px = 20 + rng() * 472;
+    const py = rng() * 512;
+    const rx = 22 + rng() * 68;
+    const ry = 34 + rng() * 95;
+    const g = rctx.createRadialGradient(px, py, 4, px, py, Math.max(rx, ry));
+    g.addColorStop(0, 'rgba(18, 18, 18, 0.92)');
+    g.addColorStop(0.55, 'rgba(42, 42, 42, 0.65)');
+    g.addColorStop(1, 'rgba(180, 180, 180, 0)');
+    rctx.fillStyle = g;
+    rctx.save();
+    rctx.translate(px, py);
+    rctx.scale(rx / Math.max(rx, ry), ry / Math.max(rx, ry));
+    rctx.beginPath();
+    rctx.arc(0, 0, Math.max(rx, ry), 0, Math.PI * 2);
+    rctx.fill();
+    rctx.restore();
+  }
+
+  // 3. Subtle Neon Gutter Reflection Emissive Map
+  const ec = document.createElement('canvas');
+  ec.width = 512; ec.height = 512;
+  const ectx = ec.getContext('2d');
+  ectx.fillStyle = '#000000';
+  ectx.fillRect(0, 0, 512, 512);
+  const lg = ectx.createLinearGradient(0, 0, 120, 0);
+  lg.addColorStop(0, 'rgba(0, 220, 255, 0.22)');
+  lg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ectx.fillStyle = lg;
+  ectx.fillRect(0, 0, 120, 512);
+  const rg = ectx.createLinearGradient(512, 0, 392, 0);
+  rg.addColorStop(0, 'rgba(255, 55, 165, 0.22)');
+  rg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ectx.fillStyle = rg;
+  ectx.fillRect(392, 0, 120, 512);
+
+  const map = new THREE.CanvasTexture(c);
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 8;
+
+  const roughnessMap = new THREE.CanvasTexture(rc);
+  roughnessMap.wrapS = roughnessMap.wrapT = THREE.RepeatWrapping;
+  roughnessMap.anisotropy = 4;
+
+  const emissiveMap = new THREE.CanvasTexture(ec);
+  emissiveMap.wrapS = emissiveMap.wrapT = THREE.RepeatWrapping;
+  emissiveMap.colorSpace = THREE.SRGBColorSpace;
+
+  return { map, roughnessMap, emissiveMap };
+}
+
+/**
+ * 1024x1024 Tokyo Shibuya Zebra Crosswalk Intersection Texture!
+ */
+export function createIntersectionCrosswalkTexture() {
+  const S = 1024;
+  const rng = mulberry32(5512);
+  const c = document.createElement('canvas');
+  c.width = S; c.height = S;
+  const ctx = c.getContext('2d');
+
+  ctx.fillStyle = '#121622';
+  ctx.fillRect(0, 0, S, S);
+  for (let i = 0; i < 18000; i++) {
+    const v = 14 + Math.floor(rng() * 28);
+    ctx.fillStyle = `rgba(${v},${v + 2},${v + 7},0.25)`;
+    ctx.fillRect(rng() * S, rng() * S, 2, 2);
+  }
+
+  // Crisp white stop bars & zebra pedestrian stripes on all 4 sides of the intersection!
+  ctx.fillStyle = 'rgba(235, 242, 255, 0.82)';
+  // Stop bars
+  ctx.fillRect(150, 20, S - 300, 14);
+  ctx.fillRect(150, S - 34, S - 300, 14);
+  ctx.fillRect(20, 150, 14, S - 300);
+  ctx.fillRect(S - 34, 150, 14, S - 300);
+
+  // Zebra crosswalk bars
+  for (let p = 175; p < S - 195; p += 52) {
+    ctx.fillRect(p, 52, 28, 92);           // North crossing
+    ctx.fillRect(p, S - 144, 28, 92);      // South crossing
+    ctx.fillRect(52, p, 92, 28);           // West crossing
+    ctx.fillRect(S - 144, p, 92, 28);      // East crossing
+  }
+
+  // Subtle center diamond junction marking + iron manhole cover
+  ctx.strokeStyle = 'rgba(255, 195, 55, 0.24)';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(320, 320, S - 640, S - 640);
+  ctx.fillStyle = '#1f2533';
+  ctx.beginPath();
+  ctx.arc(S / 2 + 54, S / 2 - 42, 18, 0, Math.PI * 2);
+  ctx.fill();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
+}
+
+/**
+ * 1024x512 Street-Level Tokyo Neon Storefront & Arcade Podium Facade (Map + EmissiveMap)!
+ */
+export function createStorefrontPodiumTexture() {
+  const W = 1024;
+  const H = 512;
+  const rng = mulberry32(3199);
+
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const ctx = c.getContext('2d');
+
+  const ec = document.createElement('canvas');
+  ec.width = W; ec.height = H;
+  const ectx = ec.getContext('2d');
+
+  // Dark brushed concrete architectural ground podium
+  ctx.fillStyle = '#121622';
+  ctx.fillRect(0, 0, W, H);
+  ectx.fillStyle = '#000000';
+  ectx.fillRect(0, 0, W, H);
+
+  const shops = [
+    { label: 'APEX TUNING',    sub: 'TURBO · ECU',     col: '#00f0ff', warm: '#d8f6ff' },
+    { label: 'SHIBUYA DRIFT',  sub: '24H GARAGE',      col: '#ff2ba6', warm: '#ffe0f2' },
+    { label: 'TOKYO RAMEN',    sub: 'MIDNIGHT BAR',    col: '#ffae24', warm: '#fff0c8' },
+    { label: 'NITRO LABS',     sub: 'CUSTOM PARTS',    col: '#38ef7d', warm: '#dcffea' },
+  ];
+
+  const bayW = W / shops.length;
+  shops.forEach((sh, i) => {
+    const x0 = i * bayW;
+    // Structural dark metal pillars
+    ctx.fillStyle = '#1b2232';
+    ctx.fillRect(x0, 0, 14, H);
+    ctx.fillRect(x0 + bayW - 14, 0, 14, H);
+
+    // Bright glass display window (lower half)
+    const wg = ctx.createLinearGradient(0, 210, 0, 465);
+    wg.addColorStop(0, sh.warm);
+    wg.addColorStop(0.55, 'rgba(40, 52, 78, 0.92)');
+    wg.addColorStop(1, '#101624');
+    ctx.fillStyle = wg;
+    ctx.fillRect(x0 + 22, 210, bayW - 44, 255);
+
+    const ewg = ectx.createLinearGradient(0, 210, 0, 465);
+    ewg.addColorStop(0, sh.warm);
+    ewg.addColorStop(0.5, 'rgba(65, 78, 110, 0.45)');
+    ewg.addColorStop(1, '#000000');
+    ectx.fillStyle = ewg;
+    ectx.fillRect(x0 + 22, 210, bayW - 44, 255);
+
+    // Vertical glass mullions
+    ctx.fillStyle = '#111622';
+    ectx.fillStyle = '#000000';
+    for (let m = 1; m <= 3; m++) {
+      const mx = x0 + 22 + ((bayW - 44) * m) / 4;
+      ctx.fillRect(mx - 2, 210, 4, 255);
+      ectx.fillRect(mx - 2, 210, 4, 255);
+    }
+
+    // Glowing neon storefront signboard above window
+    ctx.fillStyle = '#0a0e1a';
+    ctx.fillRect(x0 + 18, 62, bayW - 36, 118);
+    ctx.strokeStyle = sh.col;
+    ctx.lineWidth = 6;
+    ctx.strokeRect(x0 + 21, 65, bayW - 42, 112);
+
+    ectx.strokeStyle = sh.col;
+    ectx.lineWidth = 7;
+    ectx.strokeRect(x0 + 21, 65, bayW - 42, 112);
+
+    ctx.fillStyle = sh.col;
+    ctx.font = '900 28px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(sh.label, x0 + bayW / 2, 118);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 16px sans-serif';
+    ctx.fillText(sh.sub, x0 + bayW / 2, 152);
+
+    ectx.fillStyle = sh.col;
+    ectx.font = '900 28px sans-serif';
+    ectx.textAlign = 'center';
+    ectx.fillText(sh.label, x0 + bayW / 2, 118);
+    ectx.fillStyle = '#dce8ff';
+    ectx.font = '800 16px sans-serif';
+    ectx.fillText(sh.sub, x0 + bayW / 2, 152);
+
+    // Upper floor horizontal cornice accent bar
+    ctx.fillStyle = rng() > 0.5 ? '#00f0ff' : '#ff2ba6';
+    ctx.fillRect(x0 + 14, 18, bayW - 28, 7);
+    ectx.fillStyle = ctx.fillStyle;
+    ectx.fillRect(x0 + 14, 18, bayW - 28, 7);
+  });
+
+  const map = new THREE.CanvasTexture(c);
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 8;
+
+  const emissiveMap = new THREE.CanvasTexture(ec);
+  emissiveMap.wrapS = emissiveMap.wrapT = THREE.RepeatWrapping;
+  emissiveMap.colorSpace = THREE.SRGBColorSpace;
+  return { map, emissiveMap };
+}
+
+/**
+ * 512x512 Japanese Mountain Touge Pass Tarmac Texture!
+ */
+export function createTougeRoadTexture() {
+  const S = 512;
+  const rng = mulberry32(6044);
+  const c = document.createElement('canvas');
+  c.width = S; c.height = S;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#181c24';
+  ctx.fillRect(0, 0, S, S);
+  for (let i = 0; i < 14000; i++) {
+    const v = 16 + Math.floor(rng() * 32);
+    ctx.fillStyle = `rgba(${v},${v + 2},${v + 5},0.28)`;
+    ctx.fillRect(rng() * S, rng() * S, 2, 2);
+  }
+  // Crisp white mountain pass edge lines + yellow center dashed line
+  ctx.fillStyle = 'rgba(238, 244, 255, 0.85)';
+  ctx.fillRect(22, 0, 8, S);
+  ctx.fillRect(S - 30, 0, 8, S);
+  ctx.fillStyle = '#ffbe30';
+  for (let y = 20; y < S; y += 96) {
+    ctx.fillRect(S / 2 - 4, y, 8, 52);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
+}
+

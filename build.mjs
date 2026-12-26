@@ -27,8 +27,8 @@ fs.writeFileSync(path.join(outDir, 'bundle.js'), bundledJs);
 fs.writeFileSync(path.join(outDir, 'style.css'), css);
 fs.copyFileSync(path.join(root, 'manifest.json'), path.join(outDir, 'manifest.json'));
 const builtHtml = htmlRaw
-  .replace('<link rel="stylesheet" href="src/style.css" />', '<link rel="stylesheet" href="style.css?v=6" />')
-  .replace('<script type="module" src="src/main.js"></script>', '<script type="module" src="bundle.js?v=6"></script>');
+  .replace('<link rel="stylesheet" href="src/style.css" />', '<link rel="stylesheet" href="style.css?v=7" />')
+  .replace('<script type="module" src="src/main.js"></script>', '<script type="module" src="bundle.js?v=7"></script>');
 fs.writeFileSync(path.join(outDir, 'index.html'), builtHtml);
 
 // Sync optimized static assets from public/ -> docs/ when public/ exists
