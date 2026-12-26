@@ -404,11 +404,11 @@ export class GameEngine {
 
     // 5 real lightweight studio GLB supercar rivals in vibrant racing liveries!
     const roster = [
-      { id: 'lamborghini', paint: '#ff5500', glow: '#ff8c00', skill: 0.94, lane: 2, s: 18 },
-      { id: 'gtr_r34',     paint: 'stock',   glow: '#00f0ff', skill: 0.89, lane: 0, s: 36 },
-      { id: 'porsche_911', paint: '#5ce010', glow: '#5eff1a', skill: 0.91, lane: 3, s: 56 },
-      { id: 'bmw_m3gtr',   paint: '#f7c600', glow: '#2b6cff', skill: 0.86, lane: 1, s: 78 },
-      { id: 'ferrari_458', paint: '#d9111c', glow: '#ff1c30', skill: 0.96, lane: 2, s: 102 },
+      { id: 'lamborghini',       paint: '#ff5500', glow: '#ff8c00', skill: 0.94, lane: 2, s: 18 },
+      { id: 'gtr_r34',           paint: 'stock',   glow: '#00c8ff', skill: 0.89, lane: 0, s: 36 },
+      { id: 'porsche_911',       paint: '#5ce010', glow: '#5eff1a', skill: 0.91, lane: 3, s: 56 },
+      { id: 'bmw_m3gtr',         paint: '#f7c600', glow: '#2b6cff', skill: 0.86, lane: 1, s: 78 },
+      { id: 'ferrari_laferrari', paint: '#d9111c', glow: '#ff1c30', skill: 0.96, lane: 2, s: 102 },
     ];
     // Swap out duplicate of player's own car for McLaren P1 / Honda NSX so every grid car is distinct!
     const fallbackId = playerCarId === 'mclaren' ? 'honda_nsx' : 'mclaren';
@@ -453,10 +453,13 @@ export class GameEngine {
     this.airborne = false;
     this.airTime = 0;
     this.airYaw = 0;
+    this.airRoll = 0;
     this.suspY = 0;
     this.suspVy = 0;
     this.suspPitch = 0;
     this.suspPitchV = 0;
+    this.suspRoll = 0;
+    this.suspRollV = 0;
     this.playerVx = 0;
     this.steerSmooth = 0;
     this.carYaw = 0;
@@ -686,9 +689,16 @@ export class GameEngine {
               ridingRamp = false;
               this.airborne = true;
               this.airTime = 0;
-              this.airYaw = this.carYaw;
+              // Capture realistic airborne banking tilt from steering + ramp-edge offset (never robotic/flat!)
+              const rampOffset = this.playerX - r.x;
+              let launchRoll = this.steerVisual * 0.28 + rampOffset * 0.14;
+              if (Math.abs(launchRoll) < 0.14) {
+                launchRoll = (rampOffset >= 0 ? 1 : -1) * (0.15 + Math.random() * 0.06);
+              }
+              this.airRoll = Math.max(-0.34, Math.min(0.34, launchRoll));
+              this.airYaw = Math.max(-0.20, Math.min(0.20, this.carYaw + this.airRoll * 0.25));
               // Crisp, weighty jump arc (~0.55–0.75s hangtime, never floaty!)
-              this.playerVy = Math.min(9.4, Math.max(4.0, 3.2 + this.speedMs * 0.062));
+              this.playerVy = Math.min(9.6, Math.max(4.4, 3.5 + this.speedMs * 0.064));
               this.nitro = Math.min(this.nitroMax, this.nitro + 18);
               this.cb.onJump?.();
             }
@@ -702,16 +712,23 @@ export class GameEngine {
     if (this.state === 'racing' && !this.onRamp && !this.airborne && this.playerY > 0.02) {
       this.airborne = true;
       this.airTime = 0;
+      this.airRoll = Math.max(-0.30, Math.min(0.30, this.steerVisual * 0.30 || 0.16));
       this.airYaw = this.carYaw;
       this.playerVy = Math.min(3.2, this.speedMs * 0.025);
     }
 
-    // Update Floating Nitro Bottles + Pickup check!
+    // Update Floating Nitro Bottles + Magnetic Pickup Assist (effortless Asphalt-9 feel!)
     for (const b of this.bottles) {
       if (b.collected) { b.mesh.visible = false; continue; }
       const dz = b.s - this.playerS;
       const vis = dz >= ROAD.MIN_Z_BEHIND && dz <= ROAD.MAX_Z_AHEAD;
       b.mesh.visible = vis;
+
+      // Smooth magnetic pull when passing near a bottle so grabbing Nitro feels snappy & rewarding!
+      if (this.state === 'racing' && dz > -2 && dz < 14 && Math.abs(this.playerX - b.x) < 3.6 && this.playerY < 3.5) {
+        b.x += (this.playerX - b.x) * Math.min(1, dt * 8.5);
+      }
+
       if (vis) {
         const off = this.world.sampleOffset(dz);
         const cosY = Math.cos(off.yaw);
@@ -721,7 +738,7 @@ export class GameEngine {
         b.mesh.rotation.y += dt * 3.2;
       }
 
-      if (this.state === 'racing' && Math.abs(this.playerS - b.s) < 3.6 && Math.abs(this.playerX - b.x) < 1.75 && this.playerY < 2.5) {
+      if (this.state === 'racing' && Math.abs(this.playerS - b.s) < 4.6 && Math.abs(this.playerX - b.x) < 2.35 && this.playerY < 3.4) {
         b.collected = true;
         b.mesh.visible = false;
         const add = b.gold ? 50 : 25;
@@ -1322,7 +1339,7 @@ export class GameEngine {
     const speedKmh = this.speedMs * 3.6;
     this.maxSpeedKmh = Math.max(this.maxSpeedKmh, speedKmh);
 
-    // Effortless, Ultra-Smooth Asphalt-9 Arcade Steering + Ballistic Mid-Air Lock!
+    // Nimble, Zero-Lag Asphalt-9 Steering (light & effortless to dodge & grab Nitro!) + Ballistic Mid-Air Lock!
     const steerIn = this.input.steer;
     if (this.airborne) {
       // ZERO steering control in mid-air: car follows pure ballistic momentum from ramp launch!
@@ -1330,15 +1347,14 @@ export class GameEngine {
       this.playerVx *= Math.exp(-0.35 * dt);
       this.playerX += this.playerVx * dt;
     } else {
-      // Crisp, easy-to-control steering: zero frustrating invisible curve-push shoving you off-lane!
+      // Instant snappy turn-in + instant crisp straight lock on release (never heavy or sluggish!)
       const isReleasing = Math.abs(steerIn) < 0.05;
-      const steerRate = isReleasing ? 14.5 : 8.5;
+      const steerRate = isReleasing ? 18.0 : 22.0;
       this.steerSmooth += (steerIn - this.steerSmooth) * (1 - Math.exp(-steerRate * dt));
-      const curvedSteer = Math.sign(this.steerSmooth) * Math.pow(Math.abs(this.steerSmooth), 1.15);
-      const speedSteerScale = 0.50 + 0.50 * Math.min(1, this.speedMs / 22);
-      const targetVx = curvedSteer * (phys.steerSpeed * 0.80) * speedSteerScale;
-      // Fast clean damping when releasing steering so car locks dead-straight immediately!
-      const lateralBlend = 1 - Math.exp(-(isReleasing ? 14.0 : 10.5) * phys.grip * dt);
+      const curvedSteer = Math.sign(this.steerSmooth) * Math.pow(Math.abs(this.steerSmooth), 0.90);
+      const speedSteerScale = 0.62 + 0.38 * Math.min(1, this.speedMs / 20);
+      const targetVx = curvedSteer * (phys.steerSpeed * 1.22) * speedSteerScale;
+      const lateralBlend = 1 - Math.exp(-(isReleasing ? 18.0 : 16.5) * phys.grip * dt);
       this.playerVx += (targetVx - this.playerVx) * lateralBlend;
       this.playerX += this.playerVx * dt;
     }
@@ -1356,16 +1372,17 @@ export class GameEngine {
         this.playerVy = 0;
         this.airborne = false;
 
-        this.suspVy = -Math.min(4.6, impactVy * 0.34);
-        this.suspPitchV = -Math.min(1.5, impactVy * 0.10);
-        this.camShake = Math.max(this.camShake, 0.28 * impactStrength);
+        this.suspVy = -Math.min(5.2, impactVy * 0.38);
+        this.suspPitchV = -Math.min(2.3, impactVy * 0.16);
+        this.suspRollV = -this.airRoll * 4.5;
+        this.camShake = Math.max(this.camShake, 0.34 * impactStrength);
 
         const pts = Math.round(300 + this.airTime * 480);
         if (this.airTime >= 0.32) {
           this.score += pts;
           this.nitro = Math.min(this.nitroMax, this.nitro + 16);
         }
-        for (let k = 0; k < 10; k++) {
+        for (let k = 0; k < 12; k++) {
           this._spawnSpark(
             this.playerX + (Math.random() - 0.5) * 1.6, 0.12, (Math.random() - 0.5) * 2.2,
             (Math.random() - 0.5) * 6, 1.5 + Math.random() * 2.5, 2.5,
@@ -1375,13 +1392,17 @@ export class GameEngine {
         this.cb.onLanding?.({ pts, airTime: this.airTime, impactStrength });
       }
     } else {
-      const suspAcc = -74 * this.suspY - 13.2 * this.suspVy;
+      const suspAcc = -68 * this.suspY - 11.8 * this.suspVy;
       this.suspVy += suspAcc * dt;
-      this.suspY = Math.max(-0.22, Math.min(0.10, this.suspY + this.suspVy * dt));
+      this.suspY = Math.max(-0.26, Math.min(0.12, this.suspY + this.suspVy * dt));
 
-      const pitchAcc = -62 * this.suspPitch - 11.8 * this.suspPitchV;
+      const pitchAcc = -56 * this.suspPitch - 10.4 * this.suspPitchV;
       this.suspPitchV += pitchAcc * dt;
-      this.suspPitch = Math.max(-0.14, Math.min(0.10, this.suspPitch + this.suspPitchV * dt));
+      this.suspPitch = Math.max(-0.20, Math.min(0.14, this.suspPitch + this.suspPitchV * dt));
+
+      const rollAcc = -64 * this.suspRoll - 11.5 * this.suspRollV;
+      this.suspRollV += rollAcc * dt;
+      this.suspRoll = Math.max(-0.18, Math.min(0.18, this.suspRoll + this.suspRollV * dt));
     }
 
     // Score & combo
@@ -1398,26 +1419,36 @@ export class GameEngine {
       this.playerCar.root.visible = true;
     }
 
-    // Smooth visual body lean, velocity-aligned yaw, ramp/air pitch, & suspension bounce
-    this.steerVisual += (this.steerSmooth - this.steerVisual) * (1 - Math.exp(-10 * dt));
+    // Expressive Realistic Chassis Dynamics: Cornering Roll, Accel Squat, Brake Dive & Dramatic 3D Airborne Tilt!
+    this.steerVisual += (this.steerSmooth - this.steerVisual) * (1 - Math.exp(-13 * dt));
     const targetYaw = this.airborne
       ? this.airYaw
-      : Math.max(-0.14, Math.min(0.14, Math.atan2(-this.playerVx, Math.max(18, this.speedMs)) * 1.12));
-    this.carYaw += (targetYaw - this.carYaw) * (1 - Math.exp(-(this.airborne ? 2.0 : 11.0) * dt));
+      : Math.max(-0.20, Math.min(0.20, Math.atan2(-this.playerVx, Math.max(16, this.speedMs)) * 1.25));
+    this.carYaw += (targetYaw - this.carYaw) * (1 - Math.exp(-(this.airborne ? 2.5 : 13.0) * dt));
 
-    const targetRoll = this.airborne ? 0 : this.steerVisual * (0.040 + Math.min(0.025, speedKmh / 6500));
+    // Noticeable suspension lean on turns (~7-9 deg) & dynamic banking tilt in mid-air (±10-19 deg)!
+    const targetRoll = this.airborne
+      ? this.airRoll
+      : this.steerVisual * (0.105 + Math.min(0.055, speedKmh / 4200));
+
+    // Realistic ballistic nose pitch: climbs +19.5 deg on ramp -> +23 deg launch -> dives -20.5 deg falling toward asphalt!
     const targetPitch = this.airborne
-      ? Math.max(-0.22, Math.min(0.24, this.playerVy * 0.025))
+      ? Math.max(-0.36, Math.min(0.40, this.playerVy * 0.044))
       : this.onRamp
-        ? 0.175
-        : (braking ? -0.045 : this.nitroLevel === 2 ? 0.045 : this.nitroLevel === 1 ? 0.030 : throttle * 0.012);
-    this.bodyRoll += (targetRoll - this.bodyRoll) * (1 - Math.exp(-9.5 * dt));
-    this.bodyPitch += (targetPitch - this.bodyPitch) * (1 - Math.exp(-8.5 * dt));
+        ? 0.34
+        : (braking ? -0.095 : this.nitroLevel === 2 ? 0.075 : this.nitroLevel === 1 ? 0.052 : throttle * 0.028);
+
+    this.bodyRoll += (targetRoll - this.bodyRoll) * (1 - Math.exp(-(this.airborne ? 6.5 : 11.5) * dt));
+    this.bodyPitch += (targetPitch - this.bodyPitch) * (1 - Math.exp(-(this.airborne ? 9.5 : 10.5) * dt));
 
     const renderY = Math.max(0, this.playerY) + (this.airborne ? 0 : this.suspY);
     this.playerCar.root.position.set(this.playerX, renderY, 0);
     this.playerCar.root.rotation.y = this.carYaw;
-    this.playerCar.bodyTilt.rotation.set(this.bodyPitch + (this.airborne ? 0 : this.suspPitch), 0, this.bodyRoll);
+    this.playerCar.bodyTilt.rotation.set(
+      this.bodyPitch + (this.airborne ? 0 : this.suspPitch),
+      0,
+      this.bodyRoll + (this.airborne ? 0 : this.suspRoll)
+    );
 
     this.playerCar.shadow.position.y = 0.015 - renderY;
     const shScale = Math.max(0.42, 1.0 - Math.max(0, this.playerY) * 0.14);

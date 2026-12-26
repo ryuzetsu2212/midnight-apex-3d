@@ -14,7 +14,7 @@ import { GameEngine } from './engine.js';
 import { SoundEngine } from './audio.js';
 import { loadCustomGLBCar } from './cars.js';
 
-const SAVE_KEY = 'midnight_apex_3d_v4';
+const SAVE_KEY = 'midnight_apex_3d_v5';
 const isTouchDevice = window.matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 
 function loadSave() {
@@ -22,7 +22,7 @@ function loadSave() {
     credits: 2000,
     bestScore: 0,
     bestDistKm: 0,
-    selectedCar: 'ferrari_458',
+    selectedCar: 'ferrari_laferrari',
     customs: {},
     settings: { ...DEFAULT_SETTINGS, autoGas: isTouchDevice, showTouch: 'auto' },
   };

@@ -300,20 +300,32 @@ export async function loadCarModel(carId, options = {}) {
         m.depthWrite = false;
       }
 
-      // Enhance opaque studio windshield & headlight glass on Ferrari 458 into sleek tinted glass!
-      if (mName === 'glass_gray') {
-        m.color.set('#182438');
+      // Enhance opaque studio windshield & headlight glass on Ferrari models into sleek tinted glass!
+      if (mName === 'glass_gray' || mName === 'glasses' || mName === 'engine_glass') {
+        m.color.set('#142034');
         m.transparent = true;
-        m.opacity = 0.44;
+        m.opacity = mName === 'engine_glass' ? 0.36 : 0.44;
         m.metalness = 0.25;
         m.roughness = 0.05;
         m.envMapIntensity = 2.0;
-      } else if (mName === 'projector_glass') {
+        m.depthWrite = false;
+      } else if (mName === 'projector_glass' || mName.includes('head_lights_glasses')) {
         m.color.set('#e8f4ff');
         m.transparent = true;
         m.opacity = 0.32;
         m.metalness = 0.15;
         m.roughness = 0.04;
+        m.depthWrite = false;
+      } else if (spec.id === 'ferrari_laferrari' && (mName.includes('tail_lights') || mName.includes('break_lights') || mName === 'red_light')) {
+        if ('emissive' in m) {
+          m.emissive = new THREE.Color('#ff1820');
+          m.emissiveIntensity = 1.65;
+        }
+      } else if (spec.id === 'ferrari_laferrari' && (mName.includes('front_headlights') || mName === 'run_lights')) {
+        if ('emissive' in m) {
+          m.emissive = new THREE.Color('#e8f5ff');
+          m.emissiveIntensity = 1.85;
+        }
       }
 
       // Match body paint materials
@@ -322,12 +334,72 @@ export async function loadCarModel(carId, options = {}) {
           m.clearcoat = Math.max(m.clearcoat || 0, 0.95);
           m.clearcoatRoughness = Math.min(m.clearcoatRoughness ?? 0.1, 0.08);
         }
-        paintMats.push({
+        const entry = {
           mat: m,
           origColor: m.color ? m.color.clone() : new THREE.Color('#ffffff'),
           origMetalness: m.metalness ?? 0.6,
           origRoughness: m.roughness ?? 0.2,
-        });
+          liveryUniform: null,
+        };
+        // Iconic 2 Fast 2 Furious Brian O'Conner Skyline GT-R R34 Livery (House of Kolor Silver + Twin Royal Blue Stripes!)
+        if (spec.livery === '2f2f_r34') {
+          entry.origColor = new THREE.Color('#d2dae6');
+          entry.origMetalness = 0.86;
+          entry.origRoughness = 0.15;
+          m.color.copy(entry.origColor);
+          m.metalness = entry.origMetalness;
+          m.roughness = entry.origRoughness;
+          const uLiveryMix = { value: 1.0 };
+          entry.liveryUniform = uLiveryMix;
+          m.onBeforeCompile = (shader) => {
+            shader.uniforms.uLiveryMix = uLiveryMix;
+            shader.vertexShader = shader.vertexShader
+              .replace(
+                '#include <common>',
+                '#include <common>\nattribute vec3 aCarPos;\nvarying vec3 vCarPos;\nvarying vec3 vCarNorm;'
+              )
+              .replace(
+                '#include <begin_vertex>',
+                '#include <begin_vertex>\nvCarPos = aCarPos;\nvCarNorm = normalize(normal);'
+              );
+            shader.fragmentShader = shader.fragmentShader
+              .replace(
+                '#include <common>',
+                '#include <common>\nuniform float uLiveryMix;\nvarying vec3 vCarPos;\nvarying vec3 vCarNorm;'
+              )
+              .replace(
+                '#include <color_fragment>',
+                `#include <color_fragment>
+                if (uLiveryMix > 0.01) {
+                  float ax = abs(vCarPos.x);
+                  float cy = vCarPos.y;
+                  float cz = vCarPos.z; // -Z front, +Z rear
+                  // 1. Twin Royal Blue racing stripes over hood, roof, trunk & nose
+                  float topInner = smoothstep(0.042, 0.052, ax);
+                  float topOuter = 1.0 - smoothstep(0.255, 0.268, ax);
+                  float topMask = topInner * topOuter * smoothstep(0.32, 0.44, cy);
+                  // 2. Iconic 2F2F Dual Horizontal Side Stripes along doors & fenders
+                  float sideFace = smoothstep(0.60, 0.72, ax);
+                  float sLow  = smoothstep(0.23, 0.25, cy) * (1.0 - smoothstep(0.37, 0.39, cy));
+                  float sHigh = smoothstep(0.45, 0.47, cy) * (1.0 - smoothstep(0.56, 0.58, cy));
+                  float bodySpan = smoothstep(-2.05, -1.90, cz) * (1.0 - smoothstep(1.98, 2.12, cz));
+                  // 3. Signature stepped 2F2F rear-quarter graphic blocks (z > 0.95)
+                  float rearZone = smoothstep(0.88, 0.98, cz) * (1.0 - smoothstep(1.95, 2.05, cz));
+                  float stepBlock1 = smoothstep(0.36, 0.38, cy) * (1.0 - smoothstep(0.65, 0.67, cy)) * smoothstep(1.12, 1.18, cz) * (1.0 - smoothstep(1.42, 1.48, cz));
+                  float stepBlock2 = smoothstep(0.42, 0.44, cy) * (1.0 - smoothstep(0.74, 0.76, cy)) * smoothstep(1.52, 1.58, cz) * (1.0 - smoothstep(1.86, 1.92, cz));
+                  // 4. Lower front bumper blue chin stripe
+                  float frontAccent = smoothstep(0.16, 0.20, cy) * (1.0 - smoothstep(0.31, 0.34, cy)) * (1.0 - smoothstep(-2.05, -1.90, cz));
+                  float blueMask = clamp(topMask + sideFace * ((sLow + sHigh) * bodySpan + (stepBlock1 + stepBlock2) * rearZone) + frontAccent * 0.85, 0.0, 1.0);
+                  vec3 silverBase = vec3(0.76, 0.80, 0.86);
+                  vec3 royalBlue  = vec3(0.01, 0.14, 0.82);
+                  vec3 f2fCol = mix(silverBase, royalBlue, blueMask);
+                  diffuseColor.rgb = mix(diffuseColor.rgb, f2fCol, uLiveryMix);
+                }`
+              );
+          };
+          m.customProgramCacheKey = () => 'livery_2f2f_r34_v1';
+        }
+        paintMats.push(entry);
       }
 
       // Match rim materials
@@ -377,6 +449,25 @@ export async function loadCarModel(carId, options = {}) {
   scaledBox.getSize(finalSize);
   normWrap.position.set(-center.x, -scaledBox.min.y, -center.z);
   normWrap.updateMatrixWorld(true);
+
+  // Bake canonical car-space vertex coordinates (aCarPos) for infinite-resolution shader liveries (2F2F GT-R R34!)
+  if (spec.livery) {
+    const tmpV = new THREE.Vector3();
+    model.traverse((node) => {
+      if (!node.isMesh || !node.geometry?.attributes?.position) return;
+      const geo = node.geometry.clone();
+      node.geometry = geo;
+      const pos = geo.attributes.position;
+      const carPosArr = new Float32Array(pos.count * 3);
+      for (let i = 0; i < pos.count; i++) {
+        tmpV.fromBufferAttribute(pos, i).applyMatrix4(node.matrixWorld);
+        carPosArr[i * 3 + 0] = tmpV.x;
+        carPosArr[i * 3 + 1] = tmpV.y;
+        carPosArr[i * 3 + 2] = tmpV.z;
+      }
+      geo.setAttribute('aCarPos', new THREE.BufferAttribute(carPosArr, 3));
+    });
+  }
 
   // Detect independently-pivoted wheels (only spin nodes whose geometry is centered on their own pivot!)
   const spinWheelsList = [];
@@ -445,6 +536,7 @@ export async function loadCarModel(carId, options = {}) {
       const isStock = !hex || hex === 'stock';
       const sw = PAINT_SWATCHES.find((p) => p.hex.toLowerCase() === String(hex).toLowerCase());
       for (const entry of paintMats) {
+        if (entry.liveryUniform) entry.liveryUniform.value = isStock ? 1.0 : 0.0;
         if (isStock) {
           entry.mat.color.copy(entry.origColor);
           if ('metalness' in entry.mat) entry.mat.metalness = entry.origMetalness;
