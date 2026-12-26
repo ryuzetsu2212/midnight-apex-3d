@@ -10,7 +10,7 @@ import {
   TRAFFIC_COLORS,
   TRAFFIC_TYPES,
 } from './config.js';
-import { createPlayerCar, createTrafficVehicle, getSharedGlowTextures } from './cars.js';
+import { loadCarModel, createTrafficVehicle, getSharedGlowTextures } from './cars.js';
 import { HighwayWorld, getCurvatureAt, isInsideTunnel } from './track.js';
 import { createEnvironmentMap, createRampTexture } from './textures.js';
 
@@ -365,16 +365,22 @@ export class GameEngine {
     this.camera.updateProjectionMatrix();
   }
 
-  setPlayerCar(carId, customOpts = {}) {
+  async setPlayerCar(carId, customOpts = {}) {
+    this._carLoadSeq = (this._carLoadSeq || 0) + 1;
+    const seq = this._carLoadSeq;
+    this.upgrades = customOpts.upgrades || { engine: 0, turbo: 0, handling: 0, brakes: 0 };
+    const rig = await loadCarModel(carId, customOpts);
+    if (seq !== this._carLoadSeq) return null; // superseded by newer selection
     if (this.playerCar) this.scene.remove(this.playerCar.root);
     this.customPlayerCar = null;
-    this.playerCar = createPlayerCar(carId, customOpts);
-    this.playerCar.root.position.set(0, 0, 0);
+    this.playerCar = rig;
+    this.playerCar.root.position.set(this.state === 'garage' ? 0 : this.playerX, this.state === 'garage' ? 0 : this.playerY, 0);
     this.scene.add(this.playerCar.root);
-    this.upgrades = customOpts.upgrades || { engine: 0, turbo: 0, handling: 0, brakes: 0 };
+    return rig;
   }
 
   setCustomGLBCar(rig) {
+    this._carLoadSeq = (this._carLoadSeq || 0) + 1;
     if (this.playerCar) this.scene.remove(this.playerCar.root);
     this.customPlayerCar = rig;
     this.playerCar = rig;
@@ -382,24 +388,35 @@ export class GameEngine {
     this.scene.add(this.playerCar.root);
   }
 
-  _buildRivalCar(playerCarId) {
+  async _buildRivalCar(playerCarId) {
+    this._rivalLoadSeq = (this._rivalLoadSeq || 0) + 1;
+    const seq = this._rivalLoadSeq;
     if (this.rivalCar) {
       this.scene.remove(this.rivalCar.root);
       this.rivalCar = null;
     }
     if (this.mode !== 'duel') return;
-    const pool = CARS.filter((c) => c.id !== playerCarId);
-    const chosen = pool[Math.floor(Math.random() * pool.length)];
-    this.rivalCar = createPlayerCar(chosen.id, {
-      paintHex: '#ff2ba6',
-      rimStyle: 'chrome',
-      glowHex: '#ff2ba6',
-    });
+    // Prefer lightweight high-FPS studio GLB rivals so mobile stays butter-smooth
+    const fastIds = ['ferrari_458', 'gtr_r34', 'bmw_m3gtr', 'lamborghini'];
+    const pool = CARS.filter((c) => c.id !== playerCarId && fastIds.includes(c.id));
+    const chosen = pool[Math.floor(Math.random() * pool.length)] || CARS.find((c) => c.id !== playerCarId) || CARS[0];
     this.rivalS = 26;
     this.rivalLaneX = ROAD.LANE_CENTERS[2];
     this.rivalTargetX = ROAD.LANE_CENTERS[2];
     this.rivalSpeedMs = 70;
-    this.scene.add(this.rivalCar.root);
+    try {
+      const rig = await loadCarModel(chosen.id, {
+        paintHex: '#ff2ba6',
+        rimStyle: 'chrome',
+        glowHex: '#ff2ba6',
+      });
+      if (seq !== this._rivalLoadSeq || this.mode !== 'duel' || this.state === 'garage') return;
+      this.rivalCar = rig;
+      this.rivalCar.root.visible = true;
+      this.scene.add(this.rivalCar.root);
+    } catch {
+      /* ignore rival load failure */
+    }
   }
 
   resetRunState() {
@@ -500,6 +517,7 @@ export class GameEngine {
   }
 
   startRace(mode, upgrades = { engine: 0, turbo: 0, handling: 0, brakes: 0 }) {
+    if (!this.playerCar) return false;
     this.mode = mode || 'rush';
     this.upgrades = upgrades;
     this.resetRunState();
@@ -512,7 +530,6 @@ export class GameEngine {
     this.trafficGroup.visible = true;
     this.propsGroup.visible = true;
     this._buildRivalCar(this.playerCar.spec.id);
-    if (this.rivalCar) this.rivalCar.root.visible = true;
 
     for (let s = 62; s < 330; s += 42) {
       this._spawnTrafficWave(s, this.mode === 'duel' ? 1 : 2);
@@ -532,6 +549,7 @@ export class GameEngine {
     this.world.update(this.playerS, this.finishS);
     this._syncTrafficVisuals();
     this._syncRampsAndBottles(0);
+    return true;
   }
 
   cycleCamera() {
@@ -1106,6 +1124,10 @@ export class GameEngine {
     }
 
     // --- ACTIVE RACING ---
+    if (!this.playerCar) {
+      this.renderer.render(this.scene, this.camera);
+      return this.getHudSnapshot();
+    }
     this.raceTime += dt;
     const phys = this._getEffectivePhysics();
 

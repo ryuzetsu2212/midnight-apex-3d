@@ -14,14 +14,14 @@ import { GameEngine } from './engine.js';
 import { SoundEngine } from './audio.js';
 import { loadCustomGLBCar } from './cars.js';
 
-const SAVE_KEY = 'midnight_apex_3d_v2';
+const SAVE_KEY = 'midnight_apex_3d_v3';
 
 function loadSave() {
   const defaults = {
     credits: 2000,
     bestScore: 0,
     bestDistKm: 0,
-    selectedCar: 'aventador_svj',
+    selectedCar: 'ferrari_458',
     customs: {},
     settings: { ...DEFAULT_SETTINGS, showTouch: 'auto' },
   };
@@ -50,10 +50,10 @@ function persist() {
 function getCarCustom(carId) {
   const spec = CARS.find((c) => c.id === carId) || CARS[0];
   if (!save.customs[carId]) {
-    const paintHex = PAINT_SWATCHES.find((p) => p.id === spec.defaultPaint)?.hex || '#ff5500';
+    const paintHex = PAINT_SWATCHES.find((p) => p.id === spec.defaultPaint)?.hex || 'stock';
     save.customs[carId] = {
       paintHex,
-      rimStyle: spec.defaultRim || 'alloy',
+      rimStyle: spec.defaultRim || 'stock',
       glowId: spec.defaultGlow || 'off',
       upgrades: { engine: 0, turbo: 0, handling: 0, brakes: 0 },
     };
@@ -79,11 +79,14 @@ const touchSteerSlider = $('touch-steer-slider');
 const sliderKnob = $('slider-knob');
 const keyHint = $('key-hint');
 const btnNitro = $('btn-nitro');
+const carLoadingEl = $('car-loading');
 
 const isTouchDevice = window.matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 let toastTimer = null;
 let damageTimer = null;
 let lastNitroTapMs = 0;
+let activeCarLoadPromise = Promise.resolve();
+let carLoadUiSeq = 0;
 
 function showToast(text, color = '#00f0ff', ms = 1150) {
   popupToast.textContent = text;
@@ -163,7 +166,7 @@ const engine = new GameEngine(canvasWrap, {
         : reason === 'rival_won' ? 'Rival crossed the finish first' : 'Run ended early';
     } else {
       $('result-title').textContent = reason === 'crash' ? 'TOTALED' : 'RUN COMPLETE';
-      $('result-sub').textContent = `${engine.playerCar.spec.name} · ${THEMES[engine.themeId].name}`;
+      $('result-sub').textContent = `${engine.playerCar?.spec?.name || 'CAR'} · ${THEMES[engine.themeId].name}`;
     }
     $('res-score').textContent = snap.score.toLocaleString();
     $('res-dist').textContent = `${snap.distanceKm.toFixed(2)} km`;
@@ -178,23 +181,35 @@ const engine = new GameEngine(canvasWrap, {
 engine.applyTheme(save.settings.theme);
 engine.setQuality(save.settings.quality);
 
-function loadSelectedCar() {
+async function loadSelectedCar() {
   const spec = CARS.find((c) => c.id === save.selectedCar) || CARS[0];
   const cust = getCarCustom(spec.id);
   const glow = UNDERGLOW_COLORS.find((g) => g.id === cust.glowId)?.hex || null;
-  engine.setPlayerCar(spec.id, {
+  sound.setEngineType(spec.engineProfile);
+  updateGarageInfoCard(spec, cust);
+
+  const seq = ++carLoadUiSeq;
+  if (carLoadingEl) carLoadingEl.hidden = false;
+  const loadP = engine.setPlayerCar(spec.id, {
     paintHex: cust.paintHex,
     rimStyle: cust.rimStyle,
     glowHex: glow,
     upgrades: cust.upgrades,
   });
-  sound.setEngineType(spec.engineType);
-  updateGarageInfoCard(spec, cust);
+  activeCarLoadPromise = loadP;
+  try {
+    await loadP;
+  } catch (err) {
+    console.error('Failed to load car GLB:', err);
+    showToast('Model load error — retry', '#ff3144', 2000);
+  } finally {
+    if (seq === carLoadUiSeq && carLoadingEl) carLoadingEl.hidden = true;
+  }
 }
 
 function updateGarageInfoCard(spec, cust) {
   $('car-badge').textContent = spec.badge;
-  $('car-title').textContent = engine.playerCar?.spec?.name || spec.name;
+  $('car-title').textContent = spec.name;
   $('car-sub').textContent = spec.subtitle;
 
   const u = cust.upgrades;
@@ -215,14 +230,17 @@ function renderGarageControls() {
   strip.innerHTML = '';
   for (const car of CARS) {
     const cust = getCarCustom(car.id);
+    const dotBg = cust.paintHex === 'stock'
+      ? 'linear-gradient(135deg, #dce6f5, #6c7a96)'
+      : cust.paintHex;
     const btn = document.createElement('button');
     btn.className = `car-card ${save.selectedCar === car.id ? 'active' : ''}`;
     btn.innerHTML = `
-      <div class="cc-name"><span class="cc-dot" style="background:${cust.paintHex}"></span>${car.name}</div>
+      <div class="cc-name"><span class="cc-dot" style="background:${dotBg}"></span>${car.name}</div>
       <div class="cc-meta">${car.badge} · ${car.physics.maxSpeedKmh} km/h</div>
     `;
     btn.addEventListener('click', () => {
-      sound.unlock(); sound.playUiClick();
+      sound.unlock(); sound.playUiClick(); sound.stopRevClip();
       save.selectedCar = car.id;
       persist();
       loadSelectedCar();
@@ -235,9 +253,10 @@ function renderGarageControls() {
   const paintWrap = $('paint-swatches');
   paintWrap.innerHTML = '';
   for (const sw of PAINT_SWATCHES) {
+    const isStock = sw.hex === 'stock';
     const b = document.createElement('button');
-    b.className = `swatch ${cust.paintHex.toLowerCase() === sw.hex.toLowerCase() ? 'active' : ''}`;
-    b.style.background = sw.hex;
+    b.className = `swatch ${isStock ? 'stock' : ''} ${cust.paintHex.toLowerCase() === sw.hex.toLowerCase() ? 'active' : ''}`;
+    if (!isStock) b.style.background = sw.hex;
     b.title = sw.name;
     b.addEventListener('click', () => {
       sound.unlock(); sound.playUiClick();
@@ -488,8 +507,24 @@ const endGarageDrag = () => { draggingGarage = false; };
 canvasWrap.addEventListener('pointerup', endGarageDrag);
 canvasWrap.addEventListener('pointercancel', endGarageDrag);
 
-function beginRace() {
-  sound.unlock(); sound.playUiClick();
+$('btn-rev-engine')?.addEventListener('click', () => {
+  const spec = CARS.find((c) => c.id === save.selectedCar) || CARS[0];
+  sound.unlock();
+  sound.playRealRevClip(spec.revClip);
+  const btn = $('btn-rev-engine');
+  btn.classList.add('revving');
+  setTimeout(() => btn.classList.remove('revving'), 700);
+});
+
+async function beginRace() {
+  sound.unlock(); sound.playUiClick(); sound.stopRevClip();
+  if (!engine.playerCar) {
+    try { await activeCarLoadPromise; } catch { /* ignore */ }
+  }
+  if (!engine.playerCar) {
+    showToast('Wait for 3D car to finish loading...', '#ffb800', 1400);
+    return;
+  }
   const cust = getCarCustom(save.selectedCar);
   garageUi.classList.remove('active');
   raceUi.classList.add('active');
@@ -743,5 +778,5 @@ updateMuteIcons();
 syncSettingsUI();
 engine.enterGarage();
 
-window.__APEX__ = { engine, save, beginRace, goGarage, loadSelectedCar, renderGarageControls };
+window.__APEX__ = { engine, sound, save, CARS, beginRace, goGarage, loadSelectedCar, renderGarageControls };
 requestAnimationFrame(loop);

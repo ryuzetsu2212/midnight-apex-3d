@@ -1,23 +1,20 @@
-// Bundles MIDNIGHT APEX 3D into:
-// 1) ./dist/ (clean GitHub Pages static site)
-// 2) single-file self-contained HTML artifact for instant offline preview!
+// Bundles MIDNIGHT APEX 3D into ./docs/ (GitHub Pages root) including real .GLB models, Draco WASM & real audio!
 
 import { build } from 'esbuild';
 import fs from 'node:fs';
 import path from 'node:path';
 
 const root = path.resolve('.');
-const distDir = path.join(root, 'dist');
-const artifactHtml = process.argv[2] || '';
+const outDir = path.join(root, 'docs');
 
-fs.mkdirSync(distDir, { recursive: true });
+fs.mkdirSync(outDir, { recursive: true });
 
-// Bundle JS
+// Bundle JS as native ES module (required by Three.js r188 DRACOLoader import.meta.url)
 const jsResult = await build({
   entryPoints: [path.join(root, 'src/main.js')],
   bundle: true,
   minify: true,
-  format: 'iife',
+  format: 'esm',
   target: ['es2020'],
   write: false,
   legalComments: 'none',
@@ -26,24 +23,38 @@ const bundledJs = jsResult.outputFiles[0].text;
 const css = fs.readFileSync(path.join(root, 'src/style.css'), 'utf8');
 const htmlRaw = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 
-// Write dist/ version (GitHub Pages ready)
-fs.writeFileSync(path.join(distDir, 'bundle.js'), bundledJs);
-fs.writeFileSync(path.join(distDir, 'style.css'), css);
-fs.copyFileSync(path.join(root, 'manifest.json'), path.join(distDir, 'manifest.json'));
-const distHtml = htmlRaw
+fs.writeFileSync(path.join(outDir, 'bundle.js'), bundledJs);
+fs.writeFileSync(path.join(outDir, 'style.css'), css);
+fs.copyFileSync(path.join(root, 'manifest.json'), path.join(outDir, 'manifest.json'));
+const builtHtml = htmlRaw
   .replace('<link rel="stylesheet" href="src/style.css" />', '<link rel="stylesheet" href="style.css" />')
-  .replace('<script type="module" src="src/main.js"></script>', '<script src="bundle.js"></script>');
-fs.writeFileSync(path.join(distDir, 'index.html'), distHtml);
+  .replace('<script type="module" src="src/main.js"></script>', '<script type="module" src="bundle.js"></script>');
+fs.writeFileSync(path.join(outDir, 'index.html'), builtHtml);
 
-console.log(`Built dist/ — JS: ${(bundledJs.length / 1024).toFixed(1)} KB, CSS: ${(css.length / 1024).toFixed(1)} KB`);
-
-// Write self-contained single-file HTML if path passed
-if (artifactHtml) {
-  const inlineHtml = htmlRaw
-    .replace('<link rel="manifest" href="manifest.json" />', '')
-    .replace('<link rel="stylesheet" href="src/style.css" />', () => `<style>${css}</style>`)
-    .replace('<script type="module" src="src/main.js"></script>', () => `<script>${bundledJs}</script>`);
-  fs.mkdirSync(path.dirname(artifactHtml), { recursive: true });
-  fs.writeFileSync(artifactHtml, inlineHtml);
-  console.log(`Built self-contained HTML: ${artifactHtml} (${(Buffer.byteLength(inlineHtml) / 1024).toFixed(1)} KB)`);
+// Sync optimized static assets from public/ -> docs/ when public/ exists
+function syncDir(srcSub, dstSub, filterFn = () => true) {
+  const src = path.join(root, srcSub);
+  const dst = path.join(outDir, dstSub);
+  if (!fs.existsSync(src)) return 0;
+  fs.mkdirSync(dst, { recursive: true });
+  let count = 0;
+  for (const name of fs.readdirSync(src)) {
+    if (!filterFn(name)) continue;
+    const sp = path.join(src, name);
+    const dp = path.join(dst, name);
+    if (fs.statSync(sp).isFile()) {
+      fs.copyFileSync(sp, dp);
+      count++;
+    }
+  }
+  return count;
 }
+
+const nModels = syncDir('public/models', 'models', (n) => n.endsWith('.glb'));
+const nAudio  = syncDir('public/audio', 'audio', (n) => n.endsWith('.mp3') || n.endsWith('.wav') || n.endsWith('.ogg'));
+const nDraco  = syncDir('public/draco', 'draco');
+
+console.log(
+  `Built docs/ — JS: ${(bundledJs.length / 1024).toFixed(1)} KB, CSS: ${(css.length / 1024).toFixed(1)} KB, ` +
+  `models: ${nModels}, audio: ${nAudio}, draco: ${nDraco}`
+);

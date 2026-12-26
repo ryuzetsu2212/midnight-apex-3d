@@ -39,15 +39,23 @@
 
       <!-- Floating Car Info badge (top-left under brand) -->
       <div class="car-info-card">
-        <div class="car-badge" id="car-badge">ITALIAN V12</div>
-        <h1 class="car-title" id="car-title">VELOCE V12</h1>
-        <p class="car-sub" id="car-sub">Wedge Hypercar · 6.5L NA V12</p>
-        <div class="stat-grid">
-          <div class="stat-row"><span>SPD</span><div class="bar"><i id="stat-speed"></i></div><b id="stat-speed-val">98</b></div>
-          <div class="stat-row"><span>ACC</span><div class="bar"><i id="stat-accel"></i></div><b id="stat-accel-val">94</b></div>
-          <div class="stat-row"><span>HND</span><div class="bar"><i id="stat-handling"></i></div><b id="stat-handling-val">91</b></div>
-          <div class="stat-row"><span>NOS</span><div class="bar"><i id="stat-nitro"></i></div><b id="stat-nitro-val">88</b></div>
+        <div class="car-card-head">
+          <div class="car-badge" id="car-badge">S-CLASS · V8</div>
+          <button class="rev-btn" id="btn-rev-engine" title="Hear real engine sound">🔊 REV</button>
         </div>
+        <h1 class="car-title" id="car-title">FERRARI 458</h1>
+        <p class="car-sub" id="car-sub">4.5L NA Flat-Plane V8 · 9000 RPM · Italia</p>
+        <div class="stat-grid">
+          <div class="stat-row"><span>SPD</span><div class="bar"><i id="stat-speed"></i></div><b id="stat-speed-val">95</b></div>
+          <div class="stat-row"><span>ACC</span><div class="bar"><i id="stat-accel"></i></div><b id="stat-accel-val">94</b></div>
+          <div class="stat-row"><span>HND</span><div class="bar"><i id="stat-handling"></i></div><b id="stat-handling-val">98</b></div>
+          <div class="stat-row"><span>NOS</span><div class="bar"><i id="stat-nitro"></i></div><b id="stat-nitro-val">90</b></div>
+        </div>
+      </div>
+
+      <div class="car-loading" id="car-loading" hidden>
+        <span class="spin-dot"></span>
+        <span>LOADING 3D CAR...</span>
       </div>
 
       <div class="drag-hint" id="drag-hint">↻ Drag to orbit car</div>
