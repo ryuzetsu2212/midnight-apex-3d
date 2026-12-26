@@ -14,7 +14,7 @@ import { GameEngine } from './engine.js';
 import { SoundEngine } from './audio.js';
 import { loadCustomGLBCar } from './cars.js';
 
-const SAVE_KEY = 'midnight_apex_3d_v5';
+const SAVE_KEY = 'midnight_apex_3d_v6';
 const isTouchDevice = window.matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 
 function loadSave() {
@@ -37,7 +37,7 @@ function loadSave() {
       customs: parsed.customs || {},
     };
     if (!CARS.some((c) => c.id === merged.selectedCar)) merged.selectedCar = CARS[0].id;
-    if (!MODES.some((m) => m.id === merged.settings.mode)) merged.settings.mode = 'race';
+    if (!MODES.some((m) => m.id === merged.settings.mode)) merged.settings.mode = 'openworld';
     return merged;
   } catch {
     return defaults;
@@ -181,6 +181,37 @@ const engine = new GameEngine(canvasWrap, {
     $('res-reward').textContent = `+${earned.toLocaleString()} CR`;
     resultModal.hidden = false;
     clearAllInputs();
+  },
+  onDriftBank({ points }) {
+    const cr = Math.max(50, Math.round(points * 0.25));
+    save.credits += cr;
+    persist();
+    sound.playPickup(true);
+    showToast(`🔥 DRIFT +${points.toLocaleString()} (+${cr} CR)`, '#ff8c24', 1100);
+  },
+  onSpeedTrap({ name, kmh, pts }) {
+    const cr = Math.max(100, Math.round(pts * 0.35));
+    save.credits += cr;
+    persist();
+    sound.playPickup(true);
+    showToast(`⚡ ${kmh} KM/H · ${name} (+${cr} CR)`, '#ffd43b', 1400);
+  },
+  onStreetRaceStart(race) {
+    sound.playBeep(true);
+    showToast(`🏁 ${race.name} — GO!`, '#00f0ff', 1400);
+  },
+  onStreetCheckpoint(idx, total) {
+    sound.playPickup(false);
+    showToast(`CHECKPOINT ${idx}/${total}`, '#38ef7d', 750);
+  },
+  onStreetRaceComplete({ race, timeSec }) {
+    save.credits += race.reward;
+    persist();
+    sound.playVictory();
+    showToast(`🏆 ${race.name} · ${timeSec.toFixed(1)}s (+${race.reward} CR)`, '#38ef7d', 2200);
+  },
+  onDistrict(name) {
+    showToast(`📍 ${name}`, '#00f0ff', 1200);
   },
 });
 
@@ -540,8 +571,18 @@ async function beginRace() {
   syncSettingsUI();
   clearAllInputs();
   engine.startRace(save.settings.mode, cust.upgrades);
+  const isOW = save.settings.mode === 'openworld';
   $('duel-bar').hidden = save.settings.mode !== 'race';
   $('hud-lives').style.display = save.settings.mode === 'rush' ? 'flex' : 'none';
+  $('ow-minimap-wrap').hidden = !isOW;
+  $('ow-banner').hidden = !isOW;
+  $('ow-drift-pill').hidden = true;
+  $('btn-drift').hidden = !isOW;
+  if ($('key-hint')) {
+    $('key-hint').textContent = isOW
+      ? 'WASD / Arrows · Shift DRIFT · Space NOS · T Warp · C Cam · P Pause'
+      : 'WASD / Arrows · 2× Space SHOCKWAVE · C Cam · P Pause';
+  }
 }
 
 function goGarage() {
@@ -550,6 +591,10 @@ function goGarage() {
   pauseModal.hidden = true;
   resultModal.hidden = true;
   countdownBanner.hidden = true;
+  $('ow-minimap-wrap').hidden = true;
+  $('ow-banner').hidden = true;
+  $('ow-drift-pill').hidden = true;
+  $('btn-drift').hidden = true;
   raceUi.classList.remove('active');
   garageUi.classList.add('active');
   engine.enterGarage();
@@ -572,9 +617,26 @@ $('btn-pause').addEventListener('click', () => {
 });
 $('btn-resume').addEventListener('click', () => { pauseModal.hidden = true; engine.resume(); });
 
-// Input Manager + Asphalt 9 Shockwave Double-Tap!
+const WARP_CYCLE = [
+  { id: 'drift',    label: '📍 DRIFT PARK' },
+  { id: 'ring',     label: '📍 APEX RING' },
+  { id: 'stunt',    label: '📍 STUNT PLAZA' },
+  { id: 'downtown', label: '📍 DOWNTOWN' },
+];
+let warpIdx = 0;
+function triggerOpenWorldWarp() {
+  if (engine.mode !== 'openworld' || engine.state !== 'racing') return;
+  sound.unlock(); sound.playUiClick();
+  const target = WARP_CYCLE[warpIdx % WARP_CYCLE.length];
+  engine.teleportOpenWorld(target.id);
+  warpIdx = (warpIdx + 1) % WARP_CYCLE.length;
+  $('btn-ow-warp').textContent = WARP_CYCLE[warpIdx].label;
+}
+$('btn-ow-warp')?.addEventListener('click', triggerOpenWorldWarp);
+
+// Input Manager + Asphalt 9 Shockwave Double-Tap + CarX Street Handbrake Drift!
 const keys = new Set();
-const touchHeld = { left: new Set(), right: new Set(), gas: new Set(), brake: new Set(), nitro: new Set() };
+const touchHeld = { left: new Set(), right: new Set(), gas: new Set(), brake: new Set(), nitro: new Set(), handbrake: new Set() };
 let sliderSteer = 0, tiltSteer = 0;
 
 function clearAllInputs() {
@@ -583,7 +645,7 @@ function clearAllInputs() {
   sliderSteer = 0;
   document.querySelectorAll('.t-btn.pressed').forEach((el) => el.classList.remove('pressed'));
   sliderKnob.style.left = '50%';
-  engine.input.gas = 0; engine.input.brake = 0; engine.input.steer = 0; engine.input.nitro = false;
+  engine.input.gas = 0; engine.input.brake = 0; engine.input.steer = 0; engine.input.nitro = false; engine.input.handbrake = false;
 }
 
 function handleNitroTap() {
@@ -597,6 +659,7 @@ function handleNitroTap() {
 
 function bindHoldButton(id, action) {
   const btn = $(id);
+  if (!btn) return;
   const onDown = (e) => {
     e.preventDefault();
     sound.unlock();
@@ -619,6 +682,7 @@ bindHoldButton('btn-right', 'right');
 bindHoldButton('btn-gas', 'gas');
 bindHoldButton('btn-brake', 'brake');
 bindHoldButton('btn-nitro', 'nitro');
+bindHoldButton('btn-drift', 'handbrake');
 
 let sliderPtr = null;
 const sliderTrack = touchSteerSlider.querySelector('.slider-track');
@@ -647,8 +711,11 @@ window.addEventListener('keydown', (e) => {
   keys.add(e.code);
   if (e.repeat) return;
   sound.unlock();
-  if (e.code === 'Space' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+  const isOW = engine.mode === 'openworld';
+  if (e.code === 'Space' || (!isOW && (e.code === 'ShiftLeft' || e.code === 'ShiftRight'))) {
     handleNitroTap();
+  } else if (e.code === 'KeyT' && isOW && engine.state === 'racing') {
+    triggerOpenWorldWarp();
   } else if (e.code === 'KeyC' && (engine.state === 'racing' || engine.state === 'countdown')) {
     showToast(engine.cycleCamera(), '#00f0ff', 900);
   } else if ((e.code === 'KeyP' || e.code === 'Escape') && (engine.state === 'racing' || engine.state === 'countdown')) {
@@ -664,15 +731,18 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keyup', (e) => keys.delete(e.code));
 
 function syncInputState() {
+  const isOW = engine.mode === 'openworld';
   const kGas = keys.has('KeyW') || keys.has('ArrowUp');
   const kBrake = keys.has('KeyS') || keys.has('ArrowDown');
   const kLeft = keys.has('KeyA') || keys.has('ArrowLeft');
   const kRight = keys.has('KeyD') || keys.has('ArrowRight');
-  const kNitro = keys.has('Space') || keys.has('ShiftLeft') || keys.has('ShiftRight');
+  const kShift = keys.has('ShiftLeft') || keys.has('ShiftRight');
+  const kNitro = keys.has('Space') || (!isOW && kShift);
 
   engine.input.gas = (kGas || touchHeld.gas.size > 0) ? 1 : 0;
   engine.input.brake = (kBrake || touchHeld.brake.size > 0) ? 1 : 0;
   engine.input.nitro = kNitro || touchHeld.nitro.size > 0;
+  engine.input.handbrake = (isOW && kShift) || touchHeld.handbrake.size > 0;
 
   let steer = 0;
   if (kLeft || touchHeld.left.size > 0) steer -= 1;
@@ -694,7 +764,7 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('blur', clearAllInputs);
 window.addEventListener('resize', () => engine.resize());
 
-// HUD
+// HUD & Live Heading-Up GPS Radar Minimap Renderer
 const rpmArc = $('rpm-arc');
 const hudSpeed = $('hud-speed');
 const hudGear = $('hud-gear');
@@ -703,6 +773,97 @@ const hudScore = $('hud-score');
 const hudDist = $('hud-dist');
 const comboPill = $('combo-pill');
 const lifeEls = Array.from(document.querySelectorAll('#hud-lives .life'));
+const minimapCanvas = $('minimap-canvas');
+const minimapCtx = minimapCanvas?.getContext('2d');
+const OW_ROADS = [-420, -280, -140, 0, 140, 280, 420];
+
+function drawMinimap(ow) {
+  if (!minimapCtx || !ow) return;
+  const ctx = minimapCtx;
+  const W = minimapCanvas.width;
+  const H = minimapCanvas.height;
+  const cx = W * 0.5;
+  const cy = H * 0.5;
+  const scale = 0.24; // 1m = 0.24px (~260m radar radius!)
+
+  ctx.clearRect(0, 0, W, H);
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, cx - 1, 0, Math.PI * 2);
+  ctx.clip();
+
+  // Dark radar background
+  ctx.fillStyle = '#070d1d';
+  ctx.fillRect(0, 0, W, H);
+
+  // Heading-up rotation around player car!
+  ctx.translate(cx, cy);
+  ctx.rotate(ow.heading);
+  ctx.translate(-ow.x * scale, -ow.z * scale);
+
+  // Harbor Drift Park highlight pad (SE quadrant)
+  ctx.fillStyle = 'rgba(255, 43, 166, 0.22)';
+  ctx.fillRect(153 * scale, 153 * scale, 254 * scale, 254 * scale);
+
+  // Neon Stunt Plaza highlight pad (NW quadrant)
+  ctx.fillStyle = 'rgba(0, 240, 255, 0.16)';
+  ctx.fillRect(-407 * scale, -407 * scale, 254 * scale, 254 * scale);
+
+  // Road grid lines
+  ctx.strokeStyle = 'rgba(170, 200, 240, 0.42)';
+  ctx.lineWidth = 4.8;
+  for (const c of OW_ROADS) {
+    ctx.beginPath(); ctx.moveTo(c * scale, -430 * scale); ctx.lineTo(c * scale, 430 * scale); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-430 * scale, c * scale); ctx.lineTo(430 * scale, c * scale); ctx.stroke();
+  }
+  // Outer Ring Expressway cyan highlight
+  ctx.strokeStyle = 'rgba(0, 240, 255, 0.65)';
+  ctx.lineWidth = 2.0;
+  ctx.strokeRect(-420 * scale, -420 * scale, 840 * scale, 840 * scale);
+
+  // Traffic dots
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+  for (const t of ow.traffic) {
+    ctx.fillRect(t.x * scale - 1.5, t.z * scale - 1.5, 3, 3);
+  }
+
+  // Gold Speed Traps
+  ctx.fillStyle = '#ffd43b';
+  for (const st of ow.speedTraps) {
+    ctx.beginPath(); ctx.arc(st.x * scale, st.z * scale, 3.2, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // Cyan Street Race Beacons or Active Green Checkpoint!
+  if (ow.activeRace && ow.activeRace.target) {
+    const [tx, tz] = ow.activeRace.target;
+    ctx.strokeStyle = '#38ef7d';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath(); ctx.moveTo(ow.x * scale, ow.z * scale); ctx.lineTo(tx * scale, tz * scale); ctx.stroke();
+    ctx.fillStyle = '#38ef7d';
+    ctx.beginPath(); ctx.arc(tx * scale, tz * scale, 5.2, 0, Math.PI * 2); ctx.fill();
+  } else {
+    ctx.fillStyle = '#00f0ff';
+    for (const r of ow.races) {
+      ctx.beginPath(); ctx.arc(r.startX * scale, r.startZ * scale, 4.2, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  ctx.restore();
+
+  // Player directional arrow fixed at center pointing straight up!
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.fillStyle = '#ffffff';
+  ctx.shadowColor = '#00f0ff';
+  ctx.shadowBlur = 6;
+  ctx.beginPath();
+  ctx.moveTo(0, -7);
+  ctx.lineTo(5, 6);
+  ctx.lineTo(0, 3);
+  ctx.lineTo(-5, 6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
 
 function updateHud(snap) {
   if (!snap) return;
@@ -744,6 +905,24 @@ function updateHud(snap) {
     $('duel-player-fill').style.width = `${(snap.duelProgress * 100).toFixed(1)}%`;
     $('duel-player-dot').style.left = `${(snap.duelProgress * 100).toFixed(1)}%`;
     $('duel-rival-dot').style.left = `${(snap.rivalProgress * 100).toFixed(1)}%`;
+  } else if (snap.mode === 'openworld' && snap.ow) {
+    const ow = snap.ow;
+    $('ow-district').textContent = ow.activeRace ? ow.activeRace.name : ow.district;
+    const ri = $('ow-race-info');
+    if (ow.activeRace) {
+      ri.hidden = false;
+      ri.textContent = `CP ${ow.activeRace.cpIdx + 1}/${ow.activeRace.total} · ${ow.activeRace.timer.toFixed(1)}s`;
+    } else {
+      ri.hidden = true;
+    }
+    const dp = $('ow-drift-pill');
+    if (ow.driftPoints >= 60) {
+      dp.hidden = false;
+      dp.textContent = `🔥 DRIFT +${ow.driftPoints.toLocaleString()} · ${ow.driftAngle}°`;
+    } else {
+      dp.hidden = true;
+    }
+    drawMinimap(ow);
   }
 
   const slAlpha = snap.state === 'racing'

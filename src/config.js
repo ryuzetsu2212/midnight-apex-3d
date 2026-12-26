@@ -457,9 +457,10 @@ export const THEMES = {
 };
 
 export const MODES = [
-  { id: 'race',   name: 'GRAND PRIX',   desc: '6-car supercar race · Battle for 1st!' },
-  { id: 'rush',   name: 'HIGHWAY RUSH', desc: 'Ramps, Shockwave & light traffic' },
-  { id: 'cruise', name: 'FREE CRUISE',  desc: 'Relaxed open road · No crash limit' },
+  { id: 'openworld', name: 'OPEN WORLD',   desc: 'CarX Street city · Free roam, Drift & Races!' },
+  { id: 'race',      name: 'GRAND PRIX',   desc: '6-car supercar race · Battle for 1st!' },
+  { id: 'rush',      name: 'HIGHWAY RUSH', desc: 'Ramps, Shockwave & light traffic' },
+  { id: 'cruise',    name: 'FREE CRUISE',  desc: 'Relaxed open road · No crash limit' },
 ];
 
 export const UPGRADE_COSTS = [0, 800, 2000, 4200];
@@ -470,7 +471,7 @@ export const DEFAULT_SETTINGS = {
   autoGas: false,
   muted: false,
   theme: 'night',
-  mode: 'race',
+  mode: 'openworld',
 };
 
 export const TRAFFIC_TYPES = [

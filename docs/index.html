@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>MIDNIGHT APEX 3D</title>
   <link rel="manifest" href="manifest.json" />
-  <link rel="stylesheet" href="style.css?v=5" />
+  <link rel="stylesheet" href="style.css?v=6" />
 </head>
 <body>
   <div id="game-root">
@@ -109,7 +109,7 @@
 
         <div class="dock-cta">
           <button class="race-btn" id="btn-race">
-            <span class="race-btn-sub" id="race-mode-label">GRAND PRIX</span>
+            <span class="race-btn-sub" id="race-mode-label">OPEN WORLD</span>
             <span class="race-btn-main">RACE NOW ▶</span>
           </button>
         </div>
@@ -147,6 +147,11 @@
               <i class="duel-dot player" id="duel-player-dot"></i>
             </div>
           </div>
+          <div class="ow-banner" id="ow-banner" hidden>
+            <span id="ow-district">TOKYO DOWNTOWN</span>
+            <strong id="ow-race-info" hidden>CP 1/8 · 0.0s</strong>
+          </div>
+          <div class="ow-drift-pill" id="ow-drift-pill" hidden>🔥 DRIFT 0</div>
           <div class="combo-pill" id="combo-pill" hidden>x1 COMBO</div>
         </div>
 
@@ -155,6 +160,12 @@
           <button class="hud-icon" id="btn-mute-race" title="Mute (M)" aria-label="Mute">🔊</button>
           <button class="hud-icon" id="btn-pause" title="Pause (P)" aria-label="Pause">⏸</button>
         </div>
+      </div>
+
+      <!-- Open World Live GPS Radar Minimap & Quick District Warp -->
+      <div class="ow-minimap-wrap" id="ow-minimap-wrap" hidden>
+        <canvas id="minimap-canvas" width="128" height="128"></canvas>
+        <button class="ow-warp-btn" id="btn-ow-warp" title="Teleport to Drift Park / Ring / Stunt Plaza (T)">📍 DRIFT PARK</button>
       </div>
 
       <!-- Callout popups (Near miss, camera switch, countdown) -->
@@ -179,7 +190,7 @@
       </div>
 
       <!-- Desktop key hint -->
-      <div class="key-hint" id="key-hint">WASD / Arrows · 2× Space SHOCKWAVE · C Cam · P Pause</div>
+      <div class="key-hint" id="key-hint">WASD / Arrows · Shift DRIFT · Space NOS · T Warp · C Cam · P Pause</div>
 
       <!-- Touch Controls (Mobile / Redmi 13C) -->
       <div class="touch-controls" id="touch-controls">
@@ -194,7 +205,10 @@
           <span>DRAG STEER</span>
         </div>
         <div class="touch-right">
-          <button class="t-btn nitro" id="btn-nitro" aria-label="Nitro">NOS</button>
+          <div class="action-row">
+            <button class="t-btn drift" id="btn-drift" aria-label="Handbrake Drift" hidden>DRIFT</button>
+            <button class="t-btn nitro" id="btn-nitro" aria-label="Nitro">NOS</button>
+          </div>
           <div class="pedal-row">
             <button class="t-btn brake" id="btn-brake" aria-label="Brake">BRK</button>
             <button class="t-btn gas" id="btn-gas" aria-label="Gas">GAS</button>
@@ -271,6 +285,6 @@
     </div>
   </div>
 
-  <script type="module" src="bundle.js?v=5"></script>
+  <script type="module" src="bundle.js?v=6"></script>
 </body>
 </html>

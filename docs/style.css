@@ -574,7 +574,7 @@ html, body {
 /* Mode & Theme */
 .mode-row {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 6px;
   margin-bottom: 6px;
 }
@@ -913,10 +913,99 @@ html, body {
   align-items: flex-end;
   gap: 10px;
 }
-.pedal-row {
+.action-row, .pedal-row {
   display: flex;
-  gap: 12px;
+  gap: 10px;
 }
+
+.t-btn.drift {
+  width: 74px;
+  height: 48px;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  border-color: rgba(255, 168, 0, 0.85);
+  background: rgba(185, 78, 0, 0.52);
+  box-shadow: 0 0 14px rgba(255, 140, 0, 0.28);
+}
+.t-btn.drift[hidden] { display: none; }
+.t-btn.drift.pressed {
+  background: rgba(255, 140, 0, 0.72);
+  border-color: #ffe066;
+}
+
+/* ==================== OPEN WORLD HUD (GPS RADAR + DRIFT + WARP) ==================== */
+.ow-banner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: rgba(8, 13, 28, 0.72);
+  border: 1px solid rgba(0, 240, 255, 0.42);
+  backdrop-filter: blur(8px);
+}
+.ow-banner[hidden] { display: none; }
+.ow-banner span {
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  color: var(--cyan);
+}
+.ow-banner strong {
+  font-size: 11px;
+  font-weight: 900;
+  color: var(--green);
+}
+.ow-banner strong[hidden] { display: none; }
+
+.ow-drift-pill {
+  margin-top: 4px;
+  padding: 4px 14px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, rgba(255, 43, 166, 0.88), rgba(255, 136, 0, 0.90));
+  color: #fff;
+  font-size: 13px;
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 0.06em;
+  box-shadow: 0 0 18px rgba(255, 60, 140, 0.65);
+}
+.ow-drift-pill[hidden] { display: none; }
+
+.ow-minimap-wrap {
+  position: absolute;
+  top: calc(64px + var(--sat));
+  left: calc(14px + var(--sal));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
+}
+.ow-minimap-wrap[hidden] { display: none; }
+#minimap-canvas {
+  width: 118px;
+  height: 118px;
+  border-radius: 50%;
+  border: 2px solid rgba(0, 240, 255, 0.72);
+  background: rgba(6, 10, 22, 0.84);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.6), 0 0 14px rgba(0, 240, 255, 0.25);
+}
+.ow-warp-btn {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 190, 48, 0.72);
+  background: rgba(14, 18, 36, 0.82);
+  color: #ffd66b;
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+  white-space: nowrap;
+}
+.ow-warp-btn:active { transform: scale(0.94); }
 
 .t-btn {
   position: relative;
@@ -1178,7 +1267,7 @@ html, body {
   }
   .race-btn { width: 100%; min-height: 48px; }
   .car-card { flex: 0 0 124px; }
-  .tune-grid { grid-template-columns: repeat(2, 1fr); }
+  .tune-grid, .mode-row { grid-template-columns: repeat(2, 1fr); }
   .speed-cluster {
     left: 50%;
     right: auto;
@@ -1187,6 +1276,7 @@ html, body {
   }
   .t-btn.steer { width: 82px; height: 82px; font-size: 28px; }
   .drag-hint { display: none; }
+  #minimap-canvas { width: 92px; height: 92px; }
 }
 
 @media (max-height: 430px) and (orientation: landscape) {
@@ -1211,5 +1301,9 @@ html, body {
   .t-btn.steer { width: 76px; height: 76px; font-size: 26px; border-radius: 18px; }
   .t-btn.gas { width: 72px; height: 80px; }
   .t-btn.brake { width: 62px; height: 64px; }
-  .t-btn.nitro { width: 74px; height: 44px; }
+  .t-btn.nitro { width: 72px; height: 42px; }
+  .t-btn.drift { width: 68px; height: 42px; font-size: 11px; }
+  .ow-minimap-wrap { top: calc(54px + var(--sat)); left: calc(10px + var(--sal)); gap: 4px; }
+  #minimap-canvas { width: 86px; height: 86px; }
+  .ow-warp-btn { padding: 3px 8px; font-size: 8.5px; }
 }

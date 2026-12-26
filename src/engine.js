@@ -12,6 +12,7 @@ import {
 } from './config.js';
 import { loadCarModel, createTrafficVehicle, getSharedGlowTextures } from './cars.js';
 import { HighwayWorld, getCurvatureAt, isInsideTunnel } from './track.js';
+import { OpenWorldCity } from './openworld.js';
 import { createEnvironmentMap, createRampTexture } from './textures.js';
 
 const DUEL_DISTANCE = 3500;
@@ -62,6 +63,7 @@ export class GameEngine {
 
     this.envMapCache = {};
     this.world = new HighwayWorld(this.scene);
+    this.openWorld = new OpenWorldCity(this.scene);
 
     this.playerCar = null;
     this.customPlayerCar = null;
@@ -84,7 +86,7 @@ export class GameEngine {
     this._initVfx();
 
     this.state = 'garage';
-    this.mode = 'race';
+    this.mode = 'openworld';
     this.themeId = 'night';
     this.quality = 'auto';
     this.adaptiveDpr = 1.45;
@@ -97,7 +99,7 @@ export class GameEngine {
     this.garageTargetYaw = 2.42;
     this.garageAutoSpin = true;
 
-    this.input = { gas: 0, brake: 0, steer: 0, nitro: false, autoGas: false };
+    this.input = { gas: 0, brake: 0, steer: 0, nitro: false, handbrake: false, autoGas: false };
     this.time = 0;
     this.resetRunState();
     this.applyTheme('night');
@@ -278,6 +280,7 @@ export class GameEngine {
   }
 
   _updateParticles(dt) {
+    const isOW = this.mode === 'openworld';
     for (const s of this.sparks) {
       if (s.life <= 0) continue;
       s.life -= dt;
@@ -285,7 +288,7 @@ export class GameEngine {
       s.vy -= 14 * dt;
       s.sprite.position.x += s.vx * dt;
       s.sprite.position.y += s.vy * dt;
-      s.sprite.position.z += (s.vz + this.speedMs * 0.35) * dt;
+      s.sprite.position.z += (isOW ? s.vz : (s.vz + this.speedMs * 0.35)) * dt;
       const t = s.life / s.maxLife;
       s.sprite.material.opacity = t;
       s.sprite.scale.setScalar(0.18 + t * 0.32);
@@ -296,17 +299,23 @@ export class GameEngine {
       if (s.life <= 0) { s.sprite.visible = false; continue; }
       s.sprite.position.x += s.vx * dt;
       s.sprite.position.y += s.vy * dt;
-      s.sprite.position.z += (s.vz + this.speedMs * 0.65) * dt;
+      s.sprite.position.z += (isOW ? s.vz : (s.vz + this.speedMs * 0.65)) * dt;
       const t = s.life / s.maxLife;
-      s.sprite.material.opacity = t * 0.36;
-      s.sprite.scale.setScalar(0.55 + (1 - t) * 1.5);
+      s.sprite.material.opacity = t * (isOW ? 0.48 : 0.36);
+      s.sprite.scale.setScalar((isOW ? 0.72 : 0.55) + (1 - t) * (isOW ? 2.2 : 1.5));
     }
     // Expanding Shockwave energy pulse ring!
     if (this.shockwaveRingT > 0) {
       this.shockwaveRingT = Math.max(0, this.shockwaveRingT - dt * 1.9);
       const prog = 1 - this.shockwaveRingT;
       this.shockwaveMesh.visible = this.shockwaveRingT > 0;
-      this.shockwaveMesh.position.set(this.playerX, this.playerY + 0.7, 0.6);
+      if (isOW) {
+        this.shockwaveMesh.position.set(this.owX, this.playerY + 0.7, this.owZ);
+        this.shockwaveMesh.rotation.y = this.owHeading;
+      } else {
+        this.shockwaveMesh.position.set(this.playerX, this.playerY + 0.7, 0.6);
+        this.shockwaveMesh.rotation.y = 0;
+      }
       this.shockwaveMesh.scale.setScalar(0.7 + prog * 4.2);
       this.shockwaveMesh.material.opacity = this.shockwaveRingT * 0.88;
     }
@@ -324,6 +333,7 @@ export class GameEngine {
     const t = THEMES[this.themeId];
     this._ensureEnvMap(this.themeId);
     this.world.applyTheme(this.themeId);
+    this.openWorld?.applyTheme(this.themeId);
 
     this.hemi.color.set(t.hemiSky);
     this.hemi.groundColor.set(t.hemiGround);
@@ -500,6 +510,25 @@ export class GameEngine {
     this.nextRampS = 145;
     this.nextBottleS = 75;
 
+    // Open World CarX Street 360° free-roam physics state
+    this.owX = 0;
+    this.owZ = 42;
+    this.owHeading = 0; // 0 = facing North (-Z)
+    this.owVx = 0;
+    this.owVz = 0;
+    this.owYawRate = 0;
+    this.owCamHeading = 0;
+    this.owCamPosX = 0;
+    this.owCamPosY = 2.6;
+    this.owCamPosZ = 48.5;
+    this.owDriftAngle = 0;
+    this.owDriftPoints = 0;
+    this.owDriftTimer = 0;
+    this.owReverse = false;
+    this.owDist = 0;
+    this.owLastDistrict = 'TOKYO DOWNTOWN';
+    this.owActiveRamp = null;
+
     for (const t of this.activeTraffic) {
       t.mesh.root.visible = false;
       this.trafficPool.push(t);
@@ -525,7 +554,8 @@ export class GameEngine {
   triggerShockwaveAttempt() {
     if (this.state !== 'racing') return false;
     if (this.shockwaveActive) return true;
-    if (this.nitro >= this.nitroMax * 0.65 && this.speedMs > 15) {
+    const spd = this.mode === 'openworld' ? Math.hypot(this.owVx, this.owVz) : this.speedMs;
+    if (this.nitro >= this.nitroMax * 0.65 && spd > 10) {
       this.shockwaveActive = true;
       this.shockwaveRingT = 1.0;
       this.camShake = Math.max(this.camShake, 0.45);
@@ -535,10 +565,39 @@ export class GameEngine {
     return false;
   }
 
+  teleportOpenWorld(spot = 'drift') {
+    if (this.mode !== 'openworld') return;
+    const spots = {
+      downtown: { x: 0,    z: 42,   h: 0,            label: 'TOKYO DOWNTOWN' },
+      drift:    { x: 280,  z: 280,  h: Math.PI * 0.25, label: 'HARBOR DRIFT PARK' },
+      ring:     { x: 420,  z: 120,  h: 0,            label: 'APEX RING EXPRESSWAY' },
+      stunt:    { x: -280, z: -200, h: 0,            label: 'NEON STUNT PLAZA' },
+    };
+    const s = spots[spot] || spots.drift;
+    this.owX = s.x;
+    this.owZ = s.z;
+    this.owHeading = s.h;
+    this.owCamHeading = s.h;
+    this.owVx = 0;
+    this.owVz = 0;
+    this.owYawRate = 0;
+    this.playerY = 0;
+    this.playerVy = 0;
+    this.airborne = false;
+    this.owCamPosX = s.x + Math.sin(s.h) * 6.5;
+    this.owCamPosZ = s.z + Math.cos(s.h) * 6.5;
+    this.owCamPosY = 2.6;
+    this.owLastDistrict = s.label;
+    this.cb.onDistrict?.(s.label);
+  }
+
   enterGarage() {
     this.state = 'garage';
     this.resetRunState();
     this._clearRivals();
+    this.openWorld?.setVisible(false);
+    this.world.group.visible = true;
+    this.world.skyDome.position.set(0, 0, 0);
     this.world.setGarageMode(true);
     this.trafficGroup.visible = false;
     this.propsGroup.visible = false;
@@ -555,7 +614,7 @@ export class GameEngine {
 
   startRace(mode, upgrades = { engine: 0, turbo: 0, handling: 0, brakes: 0 }) {
     if (!this.playerCar) return false;
-    this.mode = mode || 'race';
+    this.mode = mode || 'openworld';
     this.upgrades = upgrades;
     this.resetRunState();
 
@@ -563,6 +622,38 @@ export class GameEngine {
     this.nitro = p.nitroCapacity + upgrades.turbo * 16;
     this.nitroMax = this.nitro;
 
+    if (this.mode === 'openworld') {
+      // OPEN WORLD CITY (CarX Street Free Roam!)
+      this._clearRivals();
+      this.world.setGarageMode(false);
+      this.world.group.visible = false;
+      this.world.garageGroup.visible = false;
+      this.world.skyDome.visible = true;
+      this.trafficGroup.visible = false;
+      this.propsGroup.visible = false;
+      this.openWorld.setVisible(true);
+      this.openWorld.applyTheme(this.themeId);
+      this.openWorld.resetEvents();
+
+      this.state = 'racing';
+      this.countdownTimer = 0;
+      if (this.playerCar) {
+        this.playerCar.root.visible = true;
+        this.playerCar.root.position.set(this.owX, 0, this.owZ);
+        this.playerCar.root.rotation.set(0, this.owHeading, 0);
+        this.playerCar.bodyTilt.rotation.set(0, 0, 0);
+      }
+      this.owCamPosX = this.owX;
+      this.owCamPosY = 2.55;
+      this.owCamPosZ = this.owZ + 6.4;
+      this.world.skyDome.position.set(this.owX, 0, this.owZ);
+      this.cb.onDistrict?.('TOKYO DOWNTOWN · FREE ROAM');
+      return true;
+    }
+
+    this.openWorld.setVisible(false);
+    this.world.group.visible = true;
+    this.world.skyDome.position.set(0, 0, 0);
     this.world.setGarageMode(false);
     this.trafficGroup.visible = true;
     this.propsGroup.visible = true;
@@ -1297,6 +1388,9 @@ export class GameEngine {
       this.renderer.render(this.scene, this.camera);
       return this.getHudSnapshot();
     }
+    if (this.mode === 'openworld') {
+      return this._tickOpenWorld(dt);
+    }
     this.raceTime += dt;
     const phys = this._getEffectivePhysics();
 
@@ -1499,9 +1593,433 @@ export class GameEngine {
     return this.getHudSnapshot();
   }
 
+  /**
+   * True 360° CarX Street Open World Free-Roam & Handbrake Drift Physics Engine!
+   */
+  _tickOpenWorld(dt) {
+    this.raceTime += dt;
+    const phys = this._getEffectivePhysics();
+
+    // Forward (-Z at heading 0) & Right (+X at heading 0) basis vectors in XZ plane
+    const fx = -Math.sin(this.owHeading);
+    const fz = -Math.cos(this.owHeading);
+    const rx =  Math.cos(this.owHeading);
+    const rz = -Math.sin(this.owHeading);
+
+    // Decompose world velocity into car-local Forward & Lateral components
+    let fwdSpeed = this.owVx * fx + this.owVz * fz;
+    let latSpeed = this.owVx * rx + this.owVz * rz;
+    const totalSpeed = Math.hypot(this.owVx, this.owVz);
+
+    const brakeIn = this.input.brake;
+    const handbrake = Boolean(this.input.handbrake) && !this.airborne;
+    // If holding Brake while nearly stopped -> smoothly engage Reverse!
+    const reversing = brakeIn > 0.25 && fwdSpeed <= 1.2 && !this.airborne;
+    const braking = brakeIn > 0.15 && fwdSpeed > 1.2 && !this.airborne;
+    const throttle = (braking || reversing) ? 0 : (this.input.autoGas ? 1 : this.input.gas);
+    this.owReverse = reversing;
+
+    // 2-Stage Nitro & Purple SHOCKWAVE!
+    if (braking || reversing || this.nitro <= 1.2) this.shockwaveActive = false;
+    if (this.shockwaveActive) {
+      this.nitroLevel = 2;
+      this.nitro = Math.max(0, this.nitro - phys.nitroDrain * 1.40 * dt);
+      if (this.nitro <= 0.5) this.shockwaveActive = false;
+    } else if (this.input.nitro && this.nitro > 1.5 && totalSpeed > 5 && !braking && !reversing) {
+      this.nitroLevel = 1;
+      this.nitro = Math.max(0, this.nitro - phys.nitroDrain * dt);
+    } else {
+      this.nitroLevel = 0;
+      this.nitro = Math.min(this.nitroMax, this.nitro + phys.nitroRegen * dt);
+    }
+
+    // Longitudinal acceleration, braking, reverse & aero drag
+    const powerMult = this.nitroLevel === 2 ? phys.shockwavePower : this.nitroLevel === 1 ? phys.nitroPower : 1.0;
+    const topMs = phys.maxSpeedMs * powerMult;
+    if (this.airborne) {
+      if (this.nitroLevel > 0) fwdSpeed += phys.accelRate * 0.35 * dt;
+      else fwdSpeed -= Math.sign(fwdSpeed) * (1.2 + Math.abs(fwdSpeed) * 0.02) * dt;
+    } else if (reversing) {
+      fwdSpeed = Math.max(-15.5, fwdSpeed - 22.0 * dt);
+    } else if (braking) {
+      fwdSpeed = Math.max(0, fwdSpeed - phys.brakeRate * 1.15 * brakeIn * dt);
+    } else if (throttle > 0.05 || this.shockwaveActive) {
+      const ratio = Math.min(1, Math.max(0, fwdSpeed) / topMs);
+      const boostPull = this.nitroLevel === 2 ? 2.15 : this.nitroLevel === 1 ? 1.58 : 1.0;
+      // Gentle speed-cap drag while drifting so you hold sweeping controllable curves
+      const driftDrag = handbrake ? 0.84 : 1.0;
+      const pull = phys.accelRate * (1.0 - ratio * 0.68) * boostPull * driftDrag * Math.max(throttle, this.shockwaveActive ? 1 : 0);
+      fwdSpeed += pull * dt;
+    } else {
+      // Natural coasting engine brake
+      const coast = 5.2 + Math.abs(fwdSpeed) * 0.14;
+      if (Math.abs(fwdSpeed) <= coast * dt) fwdSpeed = 0;
+      else fwdSpeed -= Math.sign(fwdSpeed) * coast * dt;
+    }
+    fwdSpeed = Math.max(-16, Math.min(topMs, fwdSpeed));
+
+    // Steering + CarX Street Handbrake Drift with Smart Mobile Counter-Steer Assist!
+    const steerIn = this.input.steer;
+    const isReleasing = Math.abs(steerIn) < 0.05;
+    this.steerSmooth += (steerIn - this.steerSmooth) * (1 - Math.exp(-(isReleasing ? 16.0 : 18.0) * dt));
+
+    if (!this.airborne) {
+      const moveFactor = Math.min(1, Math.abs(fwdSpeed) / 7.5);
+      const revSign = fwdSpeed < -0.4 ? -1 : 1;
+      // Speed-sensitive crisp cornering: tight turns at city speeds, stable at 300+ km/h!
+      const speedTurnAtten = 1.0 / (1.0 + Math.max(0, Math.abs(fwdSpeed) - 24) * 0.017);
+      const baseTurnRate = (handbrake ? 2.75 : 2.15) * speedTurnAtten * moveFactor;
+      const targetYawRate = -this.steerSmooth * baseTurnRate * revSign;
+
+      // Smart Counter-Steer Assist: prevents frustrating 360 spinouts while holding deep CarX Street drifts!
+      const slipAngle = totalSpeed > 4 ? Math.atan2(latSpeed, Math.max(2, Math.abs(fwdSpeed))) : 0;
+      const counterAssist = handbrake ? (-slipAngle * 1.15) : (-slipAngle * 1.9);
+      const clampedYawTarget = Math.max(-2.85, Math.min(2.85, targetYawRate + counterAssist * 0.45));
+      this.owYawRate += (clampedYawTarget - this.owYawRate) * (1 - Math.exp(-11.5 * dt));
+      this.owHeading += this.owYawRate * dt;
+
+      // Lateral Tire Grip: high grip normally, smooth sliding tail-out when holding DRIFT!
+      const latGrip = handbrake ? 1.45 : (Math.abs(slipAngle) > 0.32 ? 5.8 : 10.8);
+      // Kick tail smoothly OUTWARD away from corner apex when initiating a CarX Street handbrake slide!
+      if (handbrake && Math.abs(this.steerSmooth) > 0.15 && fwdSpeed > 8) {
+        latSpeed -= this.steerSmooth * Math.min(20, fwdSpeed * 0.62) * dt * 2.8;
+      }
+      latSpeed *= Math.exp(-latGrip * dt);
+      latSpeed = Math.max(-28, Math.min(28, latSpeed));
+    }
+
+    // Reconstruct world velocity along updated heading
+    const nfx = -Math.sin(this.owHeading);
+    const nfz = -Math.cos(this.owHeading);
+    const nrx =  Math.cos(this.owHeading);
+    const nrz = -Math.sin(this.owHeading);
+    this.owVx = nfx * fwdSpeed + nrx * latSpeed;
+    this.owVz = nfz * fwdSpeed + nrz * latSpeed;
+
+    this.owX += this.owVx * dt;
+    this.owZ += this.owVz * dt;
+    const stepDist = Math.hypot(this.owVx * dt, this.owVz * dt);
+    this.owDist += stepDist;
+    this.playerS = this.owDist;
+
+    // Solid AABB Building & Outer City Wall Collision Resolution (zero clipping!)
+    this.scrapeCooldown = Math.max(0, this.scrapeCooldown - dt);
+    const col = this.openWorld.resolveCollisions(this.owX, this.owZ, 1.58);
+    if (col.hit) {
+      this.owX = col.x;
+      this.owZ = col.z;
+      const vn = this.owVx * col.hitNx + this.owVz * col.hitNz;
+      if (vn < 0) {
+        // Reflect/damp impact along wall normal while letting car slide cleanly along the wall!
+        this.owVx -= col.hitNx * vn * 1.28;
+        this.owVz -= col.hitNz * vn * 1.28;
+        this.owVx *= 0.86;
+        this.owVz *= 0.86;
+        const impactSpd = Math.abs(vn);
+        if (impactSpd > 3.5) {
+          this.camShake = Math.max(this.camShake, Math.min(0.42, impactSpd * 0.025));
+          for (let k = 0; k < 8; k++) {
+            this._spawnSpark(
+              this.owX - col.hitNx * 0.9, this.playerY + 0.48, this.owZ - col.hitNz * 0.9,
+              col.hitNx * (3 + Math.random() * 6) + (Math.random() - 0.5) * 4,
+              2 + Math.random() * 4,
+              col.hitNz * (3 + Math.random() * 6) + (Math.random() - 0.5) * 4,
+              '#ffd866'
+            );
+          }
+          if (this.scrapeCooldown <= 0) {
+            this.cb.onCrash?.(Math.min(0.85, impactSpd / 28));
+            this.scrapeCooldown = 0.28;
+          }
+        }
+      }
+    }
+
+    // Free-roam City Traffic Collision / Shockwave Knockdown!
+    for (const t of this.openWorld.traffic) {
+      if (this.playerY > 1.5) continue;
+      const dx = this.owX - t.x;
+      const dz = this.owZ - t.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist < 2.85 && dist > 0.01) {
+        const ux = dx / dist;
+        const uz = dz / dist;
+        if (this.shockwaveActive) {
+          // Blast city traffic away and score Knockdown!
+          t.x -= ux * 16;
+          t.z -= uz * 16;
+          this.knockdowns += 1;
+          this.score += 500;
+          this.nitro = Math.min(this.nitroMax, this.nitro + 14);
+          this.camShake = Math.max(this.camShake, 0.38);
+          for (let k = 0; k < 16; k++) {
+            this._spawnSpark(
+              this.owX - ux * 1.2, 0.65, this.owZ - uz * 1.2,
+              (Math.random() - 0.5) * 14, 3 + Math.random() * 6, (Math.random() - 0.5) * 14,
+              '#e640ff'
+            );
+          }
+          this.cb.onKnockdown?.({ count: this.knockdowns });
+        } else {
+          const push = 2.85 - dist;
+          this.owX += ux * push;
+          this.owZ += uz * push;
+          this.owVx = this.owVx * 0.62 + ux * 6.0;
+          this.owVz = this.owVz * 0.62 + uz * 6.0;
+          this.camShake = Math.max(this.camShake, 0.28);
+          if (this.scrapeCooldown <= 0) {
+            this.cb.onCrash?.(0.55);
+            this.scrapeCooldown = 0.35;
+          }
+        }
+      }
+    }
+
+    // 3D City Stunt Ramps + Realistic Ballistic Airtime Pitch/Roll & Suspension Landing!
+    const rampHit = !this.airborne ? this.openWorld.sampleRamp(this.owX, this.owZ) : null;
+    if (rampHit && fwdSpeed > 6 && this.playerY <= rampHit.y + 0.65) {
+      this.onRamp = true;
+      this.playerY = rampHit.y;
+      this.suspY *= 0.65;
+      if (rampHit.rel >= rampHit.ramp.length - 2.2) {
+        this.onRamp = false;
+        this.airborne = true;
+        this.airTime = 0;
+        let launchRoll = this.steerVisual * 0.28 + rampHit.lx * 0.11;
+        if (Math.abs(launchRoll) < 0.14) launchRoll = (rampHit.lx >= 0 ? 1 : -1) * 0.17;
+        this.airRoll = Math.max(-0.34, Math.min(0.34, launchRoll));
+        this.playerVy = Math.min(10.5, Math.max(4.8, 3.8 + fwdSpeed * 0.075));
+        this.nitro = Math.min(this.nitroMax, this.nitro + 18);
+        this.cb.onJump?.();
+      }
+    } else {
+      if (this.onRamp && !this.airborne && this.playerY > 0.05) {
+        this.airborne = true;
+        this.airTime = 0;
+        this.airRoll = Math.max(-0.30, Math.min(0.30, this.steerVisual * 0.28 || 0.15));
+        this.playerVy = Math.min(3.5, Math.max(0, fwdSpeed * 0.03));
+      }
+      this.onRamp = false;
+    }
+
+    if (this.airborne) {
+      this.airTime += dt;
+      this.playerVy -= 35.0 * dt;
+      this.playerY += this.playerVy * dt;
+      if (this.playerY <= 0) {
+        const impactVy = Math.abs(this.playerVy);
+        const impactStrength = Math.max(0.45, Math.min(1.25, impactVy / 13.0));
+        this.playerY = 0;
+        this.playerVy = 0;
+        this.airborne = false;
+        this.suspVy = -Math.min(5.2, impactVy * 0.38);
+        this.suspPitchV = -Math.min(2.3, impactVy * 0.16);
+        this.suspRollV = -this.airRoll * 4.5;
+        this.camShake = Math.max(this.camShake, 0.34 * impactStrength);
+        const pts = Math.round(350 + this.airTime * 520);
+        if (this.airTime >= 0.30) {
+          this.score += pts;
+          this.nitro = Math.min(this.nitroMax, this.nitro + 16);
+        }
+        for (let k = 0; k < 12; k++) {
+          this._spawnSpark(
+            this.owX + (Math.random() - 0.5) * 1.6, 0.12, this.owZ + (Math.random() - 0.5) * 1.6,
+            (Math.random() - 0.5) * 8, 1.5 + Math.random() * 3.0, (Math.random() - 0.5) * 8,
+            '#ffd26a'
+          );
+        }
+        this.cb.onLanding?.({ pts, airTime: this.airTime, impactStrength });
+      }
+    } else {
+      const suspAcc = -68 * this.suspY - 11.8 * this.suspVy;
+      this.suspVy += suspAcc * dt;
+      this.suspY = Math.max(-0.26, Math.min(0.12, this.suspY + this.suspVy * dt));
+      const pitchAcc = -56 * this.suspPitch - 10.4 * this.suspPitchV;
+      this.suspPitchV += pitchAcc * dt;
+      this.suspPitch = Math.max(-0.20, Math.min(0.14, this.suspPitch + this.suspPitchV * dt));
+      const rollAcc = -64 * this.suspRoll - 11.5 * this.suspRollV;
+      this.suspRollV += rollAcc * dt;
+      this.suspRoll = Math.max(-0.18, Math.min(0.18, this.suspRoll + this.suspRollV * dt));
+    }
+
+    // Drift Scoring, Tire Smoke & Nitro Recharge (CarX Street Signature!)
+    const curSpd = Math.hypot(this.owVx, this.owVz);
+    this.speedMs = curSpd;
+    const speedKmh = curSpd * 3.6;
+    this.maxSpeedKmh = Math.max(this.maxSpeedKmh, speedKmh);
+
+    const slipDeg = curSpd > 6 ? Math.abs(Math.atan2(latSpeed, Math.max(2, Math.abs(fwdSpeed)))) * (180 / Math.PI) : 0;
+    this.owDriftAngle = slipDeg;
+    const isDrifting = !this.airborne && curSpd > 8.5 && (slipDeg > 11 || (handbrake && Math.abs(latSpeed) > 3.0));
+    this.driftAmount = isDrifting ? Math.min(1.0, Math.max(0.35, slipDeg / 36)) : 0;
+
+    if (isDrifting) {
+      const rate = (180 + speedKmh * 3.2) * (1 + Math.min(2.5, slipDeg / 28));
+      this.owDriftPoints += rate * dt;
+      this.owDriftTimer = 1.25;
+      this.nitro = Math.min(this.nitroMax, this.nitro + 14.5 * dt);
+      // Thick dual rear tire smoke plumes in world coordinates!
+      if (Math.random() < 0.85) {
+        const rearX = this.owX - nfx * 1.45;
+        const rearZ = this.owZ - nfz * 1.45;
+        for (const side of [-0.82, 0.82]) {
+          this._spawnSmoke(
+            rearX + nrx * side, 0.18, rearZ + nrz * side,
+            (Math.random() - 0.5) * 2.0, 0.9 + Math.random() * 0.7, (Math.random() - 0.5) * 2.0
+          );
+        }
+      }
+    } else if (this.owDriftPoints > 0) {
+      this.owDriftTimer -= dt;
+      if (this.owDriftTimer <= 0) {
+        const banked = Math.round(this.owDriftPoints);
+        if (banked >= 150) {
+          this.score += banked;
+          this.cb.onDriftBank?.({ points: banked });
+        }
+        this.owDriftPoints = 0;
+      }
+    }
+
+    // Expressive Chassis Body Tilt & Wheel Spin
+    this.steerVisual += (this.steerSmooth - this.steerVisual) * (1 - Math.exp(-13 * dt));
+    const targetRoll = this.airborne
+      ? this.airRoll
+      : Math.max(-0.18, Math.min(0.18, this.steerVisual * 0.11 + (latSpeed * 0.008)));
+    const targetPitch = this.airborne
+      ? Math.max(-0.36, Math.min(0.40, this.playerVy * 0.044))
+      : this.onRamp
+        ? 0.34
+        : (braking ? -0.095 : this.nitroLevel === 2 ? 0.075 : this.nitroLevel === 1 ? 0.052 : throttle * 0.028);
+    this.bodyRoll += (targetRoll - this.bodyRoll) * (1 - Math.exp(-(this.airborne ? 6.5 : 11.5) * dt));
+    this.bodyPitch += (targetPitch - this.bodyPitch) * (1 - Math.exp(-(this.airborne ? 9.5 : 10.5) * dt));
+
+    const renderY = Math.max(0, this.playerY) + (this.airborne ? 0 : this.suspY);
+    this.playerCar.root.position.set(this.owX, renderY, this.owZ);
+    this.playerCar.root.rotation.set(0, this.owHeading, 0);
+    this.playerCar.bodyTilt.rotation.set(
+      this.bodyPitch + (this.airborne ? 0 : this.suspPitch),
+      0,
+      this.bodyRoll + (this.airborne ? 0 : this.suspRoll)
+    );
+    this.playerCar.shadow.position.y = 0.015 - renderY;
+    const shScale = Math.max(0.42, 1.0 - Math.max(0, this.playerY) * 0.14);
+    this.playerCar.shadow.scale.set(shScale, shScale, 1);
+    this.playerCar.underglow.position.y = 0.025 - renderY;
+    this.playerCar.spinWheels(fwdSpeed * dt, -this.steerVisual * 0.36);
+    this.playerCar.setNitro(this.nitroLevel, this.time);
+    this.playerCar.setBraking(braking || handbrake);
+
+    // 6-speed Gearbox + Reverse Gear & Realistic RPM!
+    const gArr = phys.gears;
+    if (reversing) {
+      this.gear = 'R';
+      this.rpmNorm = Math.min(0.85, 0.22 + (speedKmh / 55) * 0.62);
+    } else {
+      let gear = 1;
+      for (let i = 1; i < gArr.length; i++) {
+        if (speedKmh >= gArr[i] * 0.92 && i < 6) gear = i + 1;
+      }
+      this.gear = gear;
+      const gLow = gArr[gear - 1] * 0.85;
+      const gHigh = Math.max(gLow + 10, gArr[gear] * (this.nitroLevel > 0 ? 1.18 : 1.02));
+      const baseRpm = Math.max(0.14, Math.min(1.0, (speedKmh - gLow) / (gHigh - gLow)));
+      // Rev higher when spinning rear tires during a handbrake drift!
+      this.rpmNorm = Math.min(0.98, baseRpm + (isDrifting && throttle > 0.2 ? 0.22 : 0));
+    }
+
+    // Update Open World City events (Traffic, Magnetic Nitro Bottles, Speed Traps, Checkpoint Street Races!)
+    this.openWorld.update(dt, this.time, this.owX, this.owZ, speedKmh, {
+      onBottle: (b) => {
+        const add = b.gold ? 50 : 25;
+        this.nitro = Math.min(this.nitroMax, this.nitro + add);
+        this.score += b.gold ? 400 : 150;
+        this.cb.onPickup?.({ gold: b.gold, add });
+      },
+      onSpeedTrap: (st, kmh) => {
+        const pts = kmh * 4;
+        this.score += pts;
+        this.cb.onSpeedTrap?.({ name: st.name, kmh, pts });
+      },
+      onRaceStart: (race) => this.cb.onStreetRaceStart?.(race),
+      onCheckpoint: (idx, total) => this.cb.onStreetCheckpoint?.(idx, total),
+      onRaceComplete: (race, timeSec) => {
+        this.score += race.reward;
+        this.cb.onStreetRaceComplete?.({ race, timeSec });
+      },
+    });
+
+    // District entry announcement
+    const distName = this.openWorld.getDistrictName(this.owX, this.owZ);
+    if (distName !== this.owLastDistrict) {
+      this.owLastDistrict = distName;
+      this.cb.onDistrict?.(distName);
+    }
+
+    this._updateParticles(dt);
+
+    // Dynamic CarX Street 360° Drift-Orbit Chase Camera!
+    this.world.skyDome.position.set(this.owX, 0, this.owZ);
+    const speedRatio = Math.min(1, speedKmh / 380);
+    const nitroFov = this.nitroLevel === 2 ? 15 : this.nitroLevel === 1 ? 9 : 0;
+    const targetFov = this.baseFov + speedRatio * 10 + nitroFov + (this.airborne ? 3.5 : 0);
+    this.camFovCurrent += (targetFov - this.camFovCurrent) * (1 - Math.exp(-5.5 * dt));
+    this.camera.fov = this.camFovCurrent;
+    this.camera.updateProjectionMatrix();
+
+    this.camShake = Math.max(0, this.camShake - dt * 2.2);
+    const sx = (Math.random() - 0.5) * this.camShake * 0.36;
+    const sy = (Math.random() - 0.5) * this.camShake * 0.24;
+
+    // Blend camera heading toward velocity vector during drifts so you see the car sliding sideways!
+    let targetCamH = this.owHeading;
+    if (curSpd > 8 && fwdSpeed > 2) {
+      const velHeading = Math.atan2(-this.owVx, -this.owVz);
+      let dH = velHeading - this.owHeading;
+      while (dH > Math.PI) dH -= Math.PI * 2;
+      while (dH < -Math.PI) dH += Math.PI * 2;
+      targetCamH = this.owHeading + dH * (isDrifting ? 0.52 : 0.25);
+    }
+    let chDiff = targetCamH - this.owCamHeading;
+    while (chDiff > Math.PI) chDiff -= Math.PI * 2;
+    while (chDiff < -Math.PI) chDiff += Math.PI * 2;
+    this.owCamHeading += chDiff * (1 - Math.exp(-6.2 * dt));
+
+    const cfx = -Math.sin(this.owCamHeading);
+    const cfz = -Math.cos(this.owCamHeading);
+    const visualY = this.playerY + this.suspY * 0.65;
+
+    if (this.camMode === 2) {
+      this.camera.position.set(this.owX + nfx * 0.35 + sx * 0.3, visualY + 1.22 + sy * 0.3, this.owZ + nfz * 0.35);
+      this.camera.lookAt(this.owX + nfx * 35, visualY + 0.95, this.owZ + nfz * 35);
+      if (this.playerCar) this.playerCar.root.visible = true;
+    } else if (this.camMode === 3) {
+      this.camera.position.set(this.owX + nfx * 1.9 + sx * 0.3, visualY + 0.70 + sy * 0.3, this.owZ + nfz * 1.9);
+      this.camera.lookAt(this.owX + nfx * 40, visualY + 0.70, this.owZ + nfz * 40);
+      if (this.playerCar) this.playerCar.root.visible = false;
+    } else {
+      if (this.playerCar) this.playerCar.root.visible = true;
+      const nDist = this.nitroLevel === 2 ? 0.95 : this.nitroLevel === 1 ? 0.55 : 0;
+      const dist = (this.camMode === 0 ? 6.4 : 8.4) + nDist + (isDrifting ? 0.65 : 0);
+      const tCamX = this.owX - cfx * dist;
+      const tCamZ = this.owZ - cfz * dist;
+      const tCamY = (this.camMode === 0 ? 2.48 : 3.55) + Math.max(0, this.playerY) * 0.52 + this.suspY * 0.45;
+      const blend = 1 - Math.exp(-8.5 * dt);
+      this.owCamPosX += (tCamX - this.owCamPosX) * blend;
+      this.owCamPosY += (tCamY - this.owCamPosY) * blend;
+      this.owCamPosZ += (tCamZ - this.owCamPosZ) * blend;
+      this.camera.position.set(this.owCamPosX + sx, this.owCamPosY + sy, this.owCamPosZ);
+      this.camera.lookAt(this.owX + cfx * 16, Math.max(0, this.playerY) * 0.5 + 0.72, this.owZ + cfz * 16);
+    }
+
+    this.renderer.render(this.scene, this.camera);
+    return this.getHudSnapshot();
+  }
+
   getHudSnapshot() {
     const speedKmh = this.speedMs * 3.6;
     const leaderS = this.rivals.length ? Math.max(...this.rivals.map((r) => r.s)) : 0;
+    const isOW = this.mode === 'openworld';
     return {
       state: this.state,
       mode: this.mode,
@@ -1513,7 +2031,7 @@ export class GameEngine {
       nitroLevel: this.nitroLevel,
       shockwaveReady: !this.shockwaveActive && this.nitro >= (this.nitroMax || 100) * 0.65,
       score: Math.floor(this.score),
-      distanceKm: this.playerS / 1000,
+      distanceKm: (isOW ? this.owDist : this.playerS) / 1000,
       combo: this.combo,
       nearMisses: this.nearMisses,
       knockdowns: this.knockdowns,
@@ -1521,7 +2039,7 @@ export class GameEngine {
       maxSpeedKmh: Math.floor(this.maxSpeedKmh),
       driftAmount: this.driftAmount,
       throttle: this.input.autoGas ? 1 : this.input.gas,
-      inTunnel: isInsideTunnel(this.playerS),
+      inTunnel: isOW ? false : isInsideTunnel(this.playerS),
       airborne: this.airborne,
       countdownTimer: this.countdownTimer,
       racePos: this.racePos || 1,
@@ -1530,6 +2048,24 @@ export class GameEngine {
       duelProgress: this.mode === 'race' ? Math.min(1, this.playerS / DUEL_DISTANCE) : 0,
       rivalProgress: this.mode === 'race' ? Math.min(1, leaderS / DUEL_DISTANCE) : 0,
       raceTime: this.raceTime,
+      ow: isOW ? {
+        x: this.owX,
+        z: this.owZ,
+        heading: this.owHeading,
+        district: this.owLastDistrict,
+        driftPoints: Math.round(this.owDriftPoints),
+        driftAngle: Math.round(this.owDriftAngle),
+        activeRace: this.openWorld.activeRace ? {
+          name: this.openWorld.activeRace.race.name,
+          cpIdx: this.openWorld.activeRace.cpIdx,
+          total: this.openWorld.activeRace.race.checkpoints.length,
+          timer: this.openWorld.activeRace.timer,
+          target: this.openWorld.activeRace.race.checkpoints[this.openWorld.activeRace.cpIdx],
+        } : null,
+        races: this.openWorld.races,
+        speedTraps: this.openWorld.speedTraps,
+        traffic: this.openWorld.traffic,
+      } : null,
     };
   }
 }
