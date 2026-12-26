@@ -346,7 +346,8 @@ export class GameEngine {
     else if (q === 'med') this.renderer.setPixelRatio(Math.min(native, 1.25));
     else if (q === 'high') this.renderer.setPixelRatio(Math.min(native, 1.75));
     else {
-      this.adaptiveDpr = Math.min(native, 1.35);
+      const isMobileGpu = window.matchMedia?.('(pointer: coarse)').matches;
+      this.adaptiveDpr = Math.min(native, isMobileGpu ? 1.1 : 1.35);
       this.renderer.setPixelRatio(this.adaptiveDpr);
     }
     this.resize();
@@ -424,11 +425,17 @@ export class GameEngine {
     this.playerX = ROAD.LANE_CENTERS[1];
     this.playerY = 0;
     this.playerVy = 0;
+    this.onRamp = false;
     this.airborne = false;
     this.airTime = 0;
-    this.airSpinAngle = 0;
-    this.airSpinRate = 0;
+    this.airYaw = 0;
+    this.suspY = 0;
+    this.suspVy = 0;
+    this.suspPitch = 0;
+    this.suspPitchV = 0;
     this.playerVx = 0;
+    this.steerSmooth = 0;
+    this.carYaw = 0;
     this.speedMs = 0;
     this.gear = 1;
     this.rpmNorm = 0.14;
@@ -440,8 +447,13 @@ export class GameEngine {
     this.bodyRoll = 0;
     this.bodyPitch = 0;
     this.camShake = 0;
-    this.camX = this.playerX * 0.72;
+    this.camX = this.playerX * 0.90;
+    this.camY = 2.40;
+    this.camLookX = this.playerX * 0.96;
+    this.camLookY = 0.58;
+    this.camRoll = 0;
     this.camFovCurrent = this.baseFov || 62;
+    this.smoothDt = 0.016;
     this.score = 0;
     this.combo = 0;
     this.comboTimer = 0;
@@ -617,7 +629,8 @@ export class GameEngine {
   }
 
   _syncRampsAndBottles(dt) {
-    // Update Ramps + check Ramp Launch!
+    // Update Ramps + check smooth Ramp Ride & Ballistic Launch!
+    let ridingRamp = false;
     for (const r of this.ramps) {
       const dz = r.s - this.playerS;
       const vis = dz >= ROAD.MIN_Z_BEHIND - 8 && dz <= ROAD.MAX_Z_AHEAD;
@@ -630,25 +643,38 @@ export class GameEngine {
         r.mesh.rotation.set(off.pitch * 0.5, -off.yaw, 0);
       }
 
-      // Ride up ramp & launch into Asphalt 9 airtime!
-      if (this.state === 'racing' && !r.triggered && Math.abs(this.playerX - r.x) < 1.85) {
-        const rel = this.playerS - (r.s - 5.75); // 0 at ramp start, 11.5 at ramp peak!
-        if (rel >= 0 && rel <= 11.8 && this.playerY < 2.6) {
-          const rampY = (rel / 11.5) * 2.05;
-          if (this.playerY < rampY) this.playerY = rampY;
-          if (rel > 9.6 && this.speedMs > 28) {
-            r.triggered = true;
-            this.airborne = true;
-            this.airTime = 0;
-            this.playerVy = Math.min(14.5, 6.8 + this.speedMs * 0.088);
-            // Barrel-spin / flat 360 flair if steering hard off the lip!
-            this.airSpinRate = Math.abs(this.input.steer) > 0.65 ? Math.sign(this.input.steer) * Math.PI * 2.1 : 0;
-            this.airSpinAngle = 0;
-            this.nitro = Math.min(this.nitroMax, this.nitro + 18);
-            this.cb.onJump?.();
+      // Smoothly drive up ramp deck & launch off lip with realistic weight!
+      if (this.state === 'racing' && !r.triggered && Math.abs(this.playerX - r.x) < 1.75) {
+        const rel = this.playerS - (r.s - 5.75); // 0 at ramp start, 11.5 at ramp lip
+        if (rel >= 0 && rel <= 13.5 && !this.airborne) {
+          const rampY = Math.min(2.05, (rel / 11.5) * 2.05);
+          if (this.playerY <= rampY + 0.55) {
+            ridingRamp = true;
+            this.playerY = rampY;
+            this.suspY *= 0.65;
+            if (rel >= 9.2) {
+              r.triggered = true;
+              ridingRamp = false;
+              this.airborne = true;
+              this.airTime = 0;
+              this.airYaw = this.carYaw;
+              // Crisp, weighty jump arc (~0.55–0.75s hangtime, never floaty!)
+              this.playerVy = Math.min(9.4, Math.max(4.0, 3.2 + this.speedMs * 0.062));
+              this.nitro = Math.min(this.nitroMax, this.nitro + 18);
+              this.cb.onJump?.();
+            }
           }
         }
       }
+    }
+
+    // Critical fix: if car exits side/top of ramp early while elevated, gravity immediately pulls it down!
+    this.onRamp = ridingRamp;
+    if (this.state === 'racing' && !this.onRamp && !this.airborne && this.playerY > 0.02) {
+      this.airborne = true;
+      this.airTime = 0;
+      this.airYaw = this.carYaw;
+      this.playerVy = Math.min(3.2, this.speedMs * 0.025);
     }
 
     // Update Floating Nitro Bottles + Pickup check!
@@ -1035,41 +1061,58 @@ export class GameEngine {
   _updateRaceCamera(dt, speedKmh) {
     const k = getCurvatureAt(this.playerS);
     const speedRatio = Math.min(1, speedKmh / 420);
-    const nitroFov = this.nitroLevel === 2 ? 18 : this.nitroLevel === 1 ? 11 : 0;
-    const targetFov = this.baseFov + speedRatio * 11 + nitroFov + (this.airborne ? 5 : 0);
-    this.camFovCurrent += (targetFov - this.camFovCurrent) * Math.min(1, dt * 6.2);
+    const nitroFov = this.nitroLevel === 2 ? 16 : this.nitroLevel === 1 ? 10 : 0;
+    const targetFov = this.baseFov + speedRatio * 10 + nitroFov + (this.airborne ? 3.5 : 0);
+    this.camFovCurrent += (targetFov - this.camFovCurrent) * (1 - Math.exp(-5.5 * dt));
     this.camera.fov = this.camFovCurrent;
     this.camera.updateProjectionMatrix();
 
-    this.camShake = Math.max(0, this.camShake - dt * 1.9);
-    const sx = (Math.random() - 0.5) * this.camShake * 0.44;
-    const sy = (Math.random() - 0.5) * this.camShake * 0.30;
+    this.camShake = Math.max(0, this.camShake - dt * 2.2);
+    const sx = (Math.random() - 0.5) * this.camShake * 0.36;
+    const sy = (Math.random() - 0.5) * this.camShake * 0.24;
+
+    const visualY = this.playerY + this.suspY * 0.65;
 
     if (this.camMode === 2) {
-      this.camera.position.set(this.playerX + sx * 0.4, this.playerY + 1.18 + sy * 0.4, -0.35);
-      this.camera.lookAt(this.playerX + k * 240, this.playerY + 0.96, -34);
-      this.camera.rotation.z = -this.bodyRoll * 0.25;
+      this.camera.position.set(this.playerX + sx * 0.35, visualY + 1.18 + sy * 0.35, -0.35);
+      this.camera.lookAt(this.playerX + k * 240, visualY + 0.96, -34);
+      this.camera.rotation.z = -this.bodyRoll * 0.22;
       if (this.playerCar) this.playerCar.root.visible = true;
     } else if (this.camMode === 3) {
-      this.camera.position.set(this.playerX + sx * 0.4, this.playerY + 0.68 + sy * 0.4, -1.95);
-      this.camera.lookAt(this.playerX + k * 260, this.playerY + 0.72, -38);
-      this.camera.rotation.z = -this.bodyRoll * 0.22;
+      this.camera.position.set(this.playerX + sx * 0.35, visualY + 0.68 + sy * 0.35, -1.95);
+      this.camera.lookAt(this.playerX + k * 260, visualY + 0.72, -38);
+      this.camera.rotation.z = -this.bodyRoll * 0.18;
       if (this.playerCar) this.playerCar.root.visible = false;
     } else {
       if (this.playerCar) this.playerCar.root.visible = true;
-      const nDist = this.nitroLevel === 2 ? 1.05 : this.nitroLevel === 1 ? 0.65 : 0;
-      const dist = (this.camMode === 0 ? 6.2 : 8.1) + nDist;
-      const height = (this.camMode === 0 ? 2.40 : 3.45) + this.playerY * 0.62;
-      const targetCamX = this.playerX * 0.88 - this.steerVisual * 0.45;
-      this.camX += (targetCamX - this.camX) * Math.min(1, dt * 8.5);
-      this.camera.position.set(this.camX + sx, height + sy, dist);
-      this.camera.lookAt(this.playerX * 0.96 + k * 150, this.playerY * 0.5 + 0.55, -24);
-      this.camera.rotation.z = -this.bodyRoll * 0.36;
+      const nDist = this.nitroLevel === 2 ? 0.95 : this.nitroLevel === 1 ? 0.55 : 0;
+      const dist = (this.camMode === 0 ? 6.15 : 8.05) + nDist;
+      const targetCamY = (this.camMode === 0 ? 2.38 : 3.40) + Math.max(0, this.playerY) * 0.52 + this.suspY * 0.45;
+      // Camera follows smoothly behind the car's trajectory (never jerks opposite to steering!)
+      const targetCamX = this.playerX * 0.91 + this.playerVx * 0.045;
+      const targetLookX = this.playerX * 0.96 + k * 145;
+      const targetLookY = Math.max(0, this.playerY) * 0.48 + 0.58 + this.suspY * 0.3;
+
+      const camPosBlend = 1 - Math.exp(-7.8 * dt);
+      const camYBlend = 1 - Math.exp(-7.2 * dt);
+      const lookBlend = 1 - Math.exp(-9.2 * dt);
+      this.camX += (targetCamX - this.camX) * camPosBlend;
+      this.camY += (targetCamY - this.camY) * camYBlend;
+      this.camLookX += (targetLookX - this.camLookX) * lookBlend;
+      this.camLookY += (targetLookY - this.camLookY) * lookBlend;
+      this.camRoll += (-this.bodyRoll * 0.28 - this.camRoll) * (1 - Math.exp(-8.5 * dt));
+
+      this.camera.position.set(this.camX + sx, this.camY + sy, dist);
+      this.camera.lookAt(this.camLookX, this.camLookY, -24);
+      this.camera.rotation.z = this.camRoll;
     }
   }
 
   tick(rawDt) {
-    const dt = Math.min(rawDt, 0.05);
+    // Smooth minor frame-time spikes so motion looks silky on Android/mobile screens
+    const clampedDt = Math.max(0.001, Math.min(rawDt, 0.045));
+    this.smoothDt = this.smoothDt ? (this.smoothDt * 0.65 + clampedDt * 0.35) : clampedDt;
+    const dt = this.smoothDt;
     this.time += dt;
 
     if (this.quality === 'auto' && this.state === 'racing') {
@@ -1077,11 +1120,11 @@ export class GameEngine {
       if (this.fpsSamples.length >= 45) {
         const avg = this.fpsSamples.reduce((a, b) => a + b, 0) / this.fpsSamples.length;
         this.fpsSamples.length = 0;
-        if (avg < 36 && this.adaptiveDpr > 0.9) {
-          this.adaptiveDpr = Math.max(0.85, this.adaptiveDpr - 0.15);
+        if (avg < 38 && this.adaptiveDpr > 0.85) {
+          this.adaptiveDpr = Math.max(0.80, this.adaptiveDpr - 0.15);
           this.renderer.setPixelRatio(this.adaptiveDpr);
-        } else if (avg > 56 && this.adaptiveDpr < Math.min(window.devicePixelRatio || 1, 1.4)) {
-          this.adaptiveDpr = Math.min(window.devicePixelRatio || 1, 1.4, this.adaptiveDpr + 0.1);
+        } else if (avg > 56 && this.adaptiveDpr < Math.min(window.devicePixelRatio || 1, 1.35)) {
+          this.adaptiveDpr = Math.min(window.devicePixelRatio || 1, 1.35, this.adaptiveDpr + 0.1);
           this.renderer.setPixelRatio(this.adaptiveDpr);
         }
       }
@@ -1150,10 +1193,14 @@ export class GameEngine {
       this.nitro = Math.min(this.nitroMax, this.nitro + phys.nitroRegen * dt);
     }
 
-    // Longitudinal acceleration
+    // Longitudinal acceleration (tires only accelerate/brake on road; in air momentum coasts cleanly!)
     const powerMult = this.nitroLevel === 2 ? phys.shockwavePower : this.nitroLevel === 1 ? phys.nitroPower : 1.0;
     const topMs = phys.maxSpeedMs * powerMult;
-    if (braking) {
+    if (this.airborne) {
+      // Minimal aerodynamic drag + nitro thrust if boosting through air
+      if (this.nitroLevel > 0) this.speedMs += phys.accelRate * 0.35 * dt;
+      else this.speedMs -= (1.4 + this.speedMs * 0.025) * dt;
+    } else if (braking) {
       this.speedMs -= phys.brakeRate * this.input.brake * dt;
     } else if (throttle > 0.05 || this.shockwaveActive) {
       const ratio = Math.min(1, this.speedMs / topMs);
@@ -1167,43 +1214,69 @@ export class GameEngine {
     const speedKmh = this.speedMs * 3.6;
     this.maxSpeedKmh = Math.max(this.maxSpeedKmh, speedKmh);
 
-    // Steering + centrifugal force
+    // Steering + Ballistic Mid-Air Lock!
     const steerIn = this.input.steer;
-    const steerResp = (this.airborne ? 0.35 : 1.0) * (0.45 + 0.55 * Math.min(1, this.speedMs / 28));
-    const curvePush = this.airborne ? 0 : getCurvatureAt(this.playerS) * this.speedMs * this.speedMs * 0.22;
-    const targetVx = steerIn * phys.steerSpeed * steerResp;
-    const lateralBlend = 1 - Math.exp(-(braking ? 7.5 : 11.5) * phys.grip * dt);
-    this.playerVx += (targetVx - this.playerVx) * lateralBlend;
-    this.playerX += (this.playerVx - curvePush) * dt;
+    if (this.airborne) {
+      // ZERO steering control in mid-air: car follows pure ballistic momentum from ramp launch!
+      this.steerSmooth *= Math.exp(-5.5 * dt);
+      this.playerVx *= Math.exp(-0.35 * dt);
+      this.playerX += this.playerVx * dt;
+    } else {
+      // Progressive smooth steering ramp-up & return-to-center (eliminates twitchy jerky feeling!)
+      const steerRate = Math.abs(steerIn) > Math.abs(this.steerSmooth) ? 7.2 : 10.5;
+      this.steerSmooth += (steerIn - this.steerSmooth) * (1 - Math.exp(-steerRate * dt));
+      const curvedSteer = Math.sign(this.steerSmooth) * Math.pow(Math.abs(this.steerSmooth), 1.12);
+      const speedSteerScale = 0.42 + 0.58 * Math.min(1, this.speedMs / 26);
+      const curvePush = getCurvatureAt(this.playerS) * this.speedMs * this.speedMs * 0.20;
+      const targetVx = curvedSteer * phys.steerSpeed * speedSteerScale;
+      const lateralBlend = 1 - Math.exp(-(braking ? 6.8 : 9.2) * phys.grip * dt);
+      this.playerVx += (targetVx - this.playerVx) * lateralBlend;
+      this.playerX += (this.playerVx - curvePush) * dt;
+    }
     this.playerS += this.speedMs * dt;
 
-    // Airtime Jump Physics!
+    // Weighty Realistic Airtime Gravity & Smooth Suspension Spring Landing!
     if (this.airborne) {
       this.airTime += dt;
-      this.playerVy -= 21.5 * dt;
+      // Heavy realistic gravity (35 m/s^2) so car falls crisply and never floats!
+      this.playerVy -= 35.0 * dt;
       this.playerY += this.playerVy * dt;
-      if (this.airSpinRate !== 0) {
-        this.airSpinAngle += this.airSpinRate * dt;
-        if (Math.abs(this.airSpinAngle) >= Math.PI * 2) {
-          this.airSpinAngle = 0;
-          this.airSpinRate = 0;
-        }
-      }
       if (this.playerY <= 0) {
+        const impactVy = Math.abs(this.playerVy);
+        const impactStrength = Math.max(0.45, Math.min(1.25, impactVy / 13.0));
         this.playerY = 0;
         this.playerVy = 0;
         this.airborne = false;
-        this.airSpinAngle = 0;
-        this.airSpinRate = 0;
-        this.camShake = Math.max(this.camShake, 0.36);
-        const pts = Math.round(350 + this.airTime * 420);
-        this.score += pts;
-        this.nitro = Math.min(this.nitroMax, this.nitro + 16);
-        for (let k = 0; k < 14; k++) {
-          this._spawnSpark(this.playerX + (Math.random() - 0.5) * 1.6, 0.2, (Math.random() - 0.5) * 2, (Math.random() - 0.5) * 8, 2 + Math.random() * 4, 2, '#00f2ff');
+
+        // Smooth shock-absorber compression & nose dip on touchdown!
+        this.suspVy = -Math.min(4.6, impactVy * 0.34);
+        this.suspPitchV = -Math.min(1.5, impactVy * 0.10);
+        this.camShake = Math.max(this.camShake, 0.28 * impactStrength);
+
+        const pts = Math.round(300 + this.airTime * 480);
+        if (this.airTime >= 0.32) {
+          this.score += pts;
+          this.nitro = Math.min(this.nitroMax, this.nitro + 16);
         }
-        this.cb.onLanding?.({ pts, airTime: this.airTime });
+        // Subtle touchdown dust/sparks at wheels
+        for (let k = 0; k < 10; k++) {
+          this._spawnSpark(
+            this.playerX + (Math.random() - 0.5) * 1.6, 0.12, (Math.random() - 0.5) * 2.2,
+            (Math.random() - 0.5) * 6, 1.5 + Math.random() * 2.5, 2.5,
+            impactStrength > 0.85 ? '#ffd26a' : '#9ce8ff'
+          );
+        }
+        this.cb.onLanding?.({ pts, airTime: this.airTime, impactStrength });
       }
+    } else {
+      // Critically-damped automotive suspension spring-damper (silky smooth landing rebound!)
+      const suspAcc = -74 * this.suspY - 13.2 * this.suspVy;
+      this.suspVy += suspAcc * dt;
+      this.suspY = Math.max(-0.22, Math.min(0.10, this.suspY + this.suspVy * dt));
+
+      const pitchAcc = -62 * this.suspPitch - 11.8 * this.suspPitchV;
+      this.suspPitchV += pitchAcc * dt;
+      this.suspPitch = Math.max(-0.14, Math.min(0.10, this.suspPitch + this.suspPitchV * dt));
     }
 
     // Score & combo
@@ -1220,25 +1293,34 @@ export class GameEngine {
       this.playerCar.root.visible = true;
     }
 
-    // Visual body lean, airtime pitch & spin, wheel spin
-    this.steerVisual += (steerIn - this.steerVisual) * Math.min(1, dt * 11);
-    const targetRoll = this.steerVisual * (0.044 + Math.min(0.03, speedKmh / 6500));
+    // Smooth visual body lean, velocity-aligned yaw, ramp/air pitch, & suspension bounce
+    this.steerVisual += (this.steerSmooth - this.steerVisual) * (1 - Math.exp(-10 * dt));
+    const targetYaw = this.airborne
+      ? this.airYaw
+      : Math.max(-0.15, Math.min(0.15, Math.atan2(-this.playerVx, Math.max(18, this.speedMs)) * 1.15));
+    this.carYaw += (targetYaw - this.carYaw) * (1 - Math.exp(-(this.airborne ? 2.0 : 10.5) * dt));
+
+    const targetRoll = this.airborne ? 0 : this.steerVisual * (0.042 + Math.min(0.028, speedKmh / 6500));
     const targetPitch = this.airborne
-      ? Math.max(-0.24, Math.min(0.32, this.playerVy * 0.028))
-      : (braking ? -0.048 : this.nitroLevel === 2 ? 0.052 : this.nitroLevel === 1 ? 0.036 : throttle * 0.015);
-    this.bodyRoll += (targetRoll - this.bodyRoll) * Math.min(1, dt * 10);
-    this.bodyPitch += (targetPitch - this.bodyPitch) * Math.min(1, dt * 9);
+      ? Math.max(-0.22, Math.min(0.24, this.playerVy * 0.025))
+      : this.onRamp
+        ? 0.175
+        : (braking ? -0.045 : this.nitroLevel === 2 ? 0.045 : this.nitroLevel === 1 ? 0.030 : throttle * 0.012);
+    this.bodyRoll += (targetRoll - this.bodyRoll) * (1 - Math.exp(-9.5 * dt));
+    this.bodyPitch += (targetPitch - this.bodyPitch) * (1 - Math.exp(-8.5 * dt));
 
-    this.playerCar.root.position.set(this.playerX, this.playerY, 0);
-    this.playerCar.root.rotation.y = -this.steerVisual * 0.13 + this.airSpinAngle;
-    this.playerCar.bodyTilt.rotation.set(this.bodyPitch, 0, this.bodyRoll);
-    // Keep contact shadow anchored on the ground while airborne!
-    this.playerCar.shadow.position.y = 0.015 - this.playerY;
-    const shScale = Math.max(0.42, 1.0 - this.playerY * 0.14);
+    const renderY = Math.max(0, this.playerY) + (this.airborne ? 0 : this.suspY);
+    this.playerCar.root.position.set(this.playerX, renderY, 0);
+    this.playerCar.root.rotation.y = this.carYaw;
+    this.playerCar.bodyTilt.rotation.set(this.bodyPitch + (this.airborne ? 0 : this.suspPitch), 0, this.bodyRoll);
+
+    // Keep contact shadow anchored smoothly on the ground while airborne!
+    this.playerCar.shadow.position.y = 0.015 - renderY;
+    const shScale = Math.max(0.42, 1.0 - Math.max(0, this.playerY) * 0.14);
     this.playerCar.shadow.scale.set(shScale, shScale, 1);
-    this.playerCar.underglow.position.y = 0.025 - this.playerY;
+    this.playerCar.underglow.position.y = 0.025 - renderY;
 
-    this.playerCar.spinWheels(this.speedMs * dt, -this.steerVisual * 0.34);
+    this.playerCar.spinWheels(this.speedMs * dt, -this.steerVisual * 0.30);
     this.playerCar.setNitro(this.nitroLevel, this.time);
     this.playerCar.setBraking(braking);
 

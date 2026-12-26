@@ -130,9 +130,11 @@ const engine = new GameEngine(canvasWrap, {
     sound.playJumpLaunch();
     showToast('🚀 AIRTIME!', '#00f2ff', 900);
   },
-  onLanding({ pts, airTime }) {
-    sound.playLandingThud();
-    showToast(`AIRTIME ${airTime.toFixed(1)}s  +${pts}`, '#38ef7d', 950);
+  onLanding({ pts, airTime, impactStrength }) {
+    sound.playLandingThud(impactStrength || 1.0);
+    if (airTime >= 0.32) {
+      showToast(`AIRTIME ${airTime.toFixed(1)}s  +${pts}`, '#38ef7d', 950);
+    }
   },
   onPickup({ gold, add }) {
     sound.playPickup(gold);
