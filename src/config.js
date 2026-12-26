@@ -456,9 +456,9 @@ export const THEMES = {
 };
 
 export const MODES = [
-  { id: 'rush',   name: 'ASPHALT RUSH', desc: 'Ramps, Shockwave & traffic · 3 shields' },
-  { id: 'duel',   name: 'RIVAL DUEL',   desc: '1v1 hypercar sprint · 3.5 km finish' },
-  { id: 'cruise', name: 'FREE CRUISE',  desc: 'No crash game-over · Stunts & drift' },
+  { id: 'race',   name: 'GRAND PRIX',   desc: '6-car supercar race · Battle for 1st!' },
+  { id: 'rush',   name: 'HIGHWAY RUSH', desc: 'Ramps, Shockwave & light traffic' },
+  { id: 'cruise', name: 'FREE CRUISE',  desc: 'Relaxed open road · No crash limit' },
 ];
 
 export const UPGRADE_COSTS = [0, 800, 2000, 4200];
@@ -469,7 +469,7 @@ export const DEFAULT_SETTINGS = {
   autoGas: false,
   muted: false,
   theme: 'night',
-  mode: 'rush',
+  mode: 'race',
 };
 
 export const TRAFFIC_TYPES = [

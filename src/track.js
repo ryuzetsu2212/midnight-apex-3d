@@ -495,60 +495,118 @@ export class HighwayWorld {
       this.arches.push({ group: ag, sOff: 140 + i * 320, spacing: 640 });
     }
 
-    // 4. Skyscrapers + Tapered Megatower Spires + Neon Billboards
+    // 4. HD Architectural Reflective Glass Skyscrapers (tiered setbacks, octagonal towers & clean lighting!)
     this.buildings = [];
     this.buildingMats = [];
     for (let v = 0; v < 4; v++) {
-      const tex = createBuildingTexture(v, 0.66);
+      const { map, emissiveMap } = createBuildingTexture(v, 0.46);
       this.buildingMats.push(
         new THREE.MeshStandardMaterial({
-          map: tex,
-          roughness: 0.38,
-          metalness: 0.42,
+          map,
           emissive: '#ffffff',
-          emissiveMap: tex,
-          emissiveIntensity: 0.78,
+          emissiveMap,
+          emissiveIntensity: 0.92,
+          roughness: 0.16,
+          metalness: 0.80,
+          envMapIntensity: 1.55,
         })
       );
     }
+    const roofDarkMat = new THREE.MeshStandardMaterial({ color: '#0d121d', metalness: 0.65, roughness: 0.35 });
+    const crownGlowMat = new THREE.MeshBasicMaterial({ color: '#e8f5ff' });
+    const crownWarmMat = new THREE.MeshBasicMaterial({ color: '#ffdca0' });
+    const beaconMat = new THREE.MeshBasicMaterial({ color: '#ff2842' });
     const billboardMats = [0, 1, 2, 3].map((v) => new THREE.MeshBasicMaterial({ map: createNeonBillboardTexture(v) }));
 
+    // Helper: create box geometry with architectural floor-proportional UVs (never stretched/blurry!)
+    const makeTowerBox = (w, h, d, mat) => {
+      const geo = new THREE.BoxGeometry(w, h, d);
+      const uv = geo.attributes.uv;
+      const pos = geo.attributes.position;
+      const norm = geo.attributes.normal;
+      for (let k = 0; k < uv.count; k++) {
+        const ny = Math.abs(norm.getY(k));
+        if (ny > 0.5) {
+          uv.setXY(k, 0, 0); // dark top/bottom
+        } else {
+          const nx = Math.abs(norm.getX(k));
+          const horiz = nx > 0.5 ? pos.getZ(k) : pos.getX(k);
+          const vert = pos.getY(k);
+          uv.setXY(k, (horiz + 20) / 26, (vert + h * 0.5) / 48);
+        }
+      }
+      uv.needsUpdate = true;
+      return new THREE.Mesh(geo, mat);
+    };
+
     const bRows = 22;
-    const bSpacing = 20;
+    const bSpacing = 22;
     const totalB = bRows * bSpacing;
     for (let i = 0; i < bRows; i++) {
       for (const side of [-1, 1]) {
-        const bw = 12 + rng() * 14;
-        const bd = 12 + rng() * 12;
-        const bh = 32 + rng() * 78;
-        const lateral = side * (24 + bw * 0.5 + rng() * 24);
+        const bw = 13 + rng() * 14;
+        const bd = 13 + rng() * 13;
+        const bh = 38 + rng() * 88;
+        const lateral = side * (25 + bw * 0.5 + rng() * 24);
         const matIdx = Math.floor(rng() * this.buildingMats.length);
+        const bMat = this.buildingMats[matIdx];
         const bg = new THREE.Group();
-        const tower = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), this.buildingMats[matIdx]);
-        tower.position.y = bh / 2 - 18;
-        bg.add(tower);
 
-        // Stepped megatower crown + red aviation spire!
-        if (rng() > 0.48) {
-          const crown = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.62, 12, bd * 0.62), this.buildingMats[(matIdx + 1) % 4]);
-          crown.position.y = bh - 12;
-          const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.38, 16, 6), poleMat);
-          spire.position.y = bh + 2;
-          const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.5, 6, 6), new THREE.MeshBasicMaterial({ color: '#ff2842' }));
-          beacon.position.y = bh + 10;
-          bg.add(crown, spire, beacon);
+        const style = i % 4;
+        if (style === 1) {
+          // Modern octagonal glass landmark tower!
+          const rad = Math.min(bw, bd) * 0.54;
+          const cylGeo = new THREE.CylinderGeometry(rad * 0.88, rad, bh, 8);
+          const uv = cylGeo.attributes.uv;
+          for (let k = 0; k < uv.count; k++) {
+            uv.setXY(k, uv.getX(k) * 2.2, uv.getY(k) * (bh / 46));
+          }
+          const cyl = new THREE.Mesh(cylGeo, bMat);
+          cyl.position.y = bh / 2 - 18;
+          const capRing = new THREE.Mesh(new THREE.CylinderGeometry(rad * 0.90, rad * 0.90, 0.7, 8), i % 2 === 0 ? crownGlowMat : crownWarmMat);
+          capRing.position.y = bh - 18.2;
+          bg.add(cyl, capRing);
+        } else {
+          // Tiered architectural glass skyscraper with realistic podium & upper setback!
+          const tower = makeTowerBox(bw, bh, bd, bMat);
+          tower.position.y = bh / 2 - 18;
+          bg.add(tower);
+
+          // Sleek dark architectural cornice + glowing roof trim
+          const roofTrim = new THREE.Mesh(new THREE.BoxGeometry(bw + 0.4, 0.55, bd + 0.4), i % 3 === 0 ? crownWarmMat : crownGlowMat);
+          roofTrim.position.y = bh - 18.2;
+          const roofCap = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.96, 1.4, bd * 0.96), roofDarkMat);
+          roofCap.position.y = bh - 17.3;
+          bg.add(roofTrim, roofCap);
+
+          // Upper setback tier + slender communications spire on taller towers
+          if (bh > 68) {
+            const tierH = 16 + rng() * 14;
+            const tier = makeTowerBox(bw * 0.64, tierH, bd * 0.64, this.buildingMats[(matIdx + 1) % 4]);
+            tier.position.y = bh - 17 + tierH * 0.5;
+            const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.34, 18, 6), poleMat);
+            spire.position.y = bh - 17 + tierH + 9;
+            const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.42, 6, 6), beaconMat);
+            beacon.position.y = bh - 17 + tierH + 18;
+            bg.add(tier, spire, beacon);
+          }
         }
 
-        if (rng() > 0.58 && Math.abs(lateral) < 44) {
+        // Tasteful high-res racing sponsor screen on select frontage towers
+        if (rng() > 0.68 && Math.abs(lateral) < 42) {
           const bm = billboardMats[(i + (side > 0 ? 1 : 0)) % billboardMats.length];
+          const frame = new THREE.Mesh(new THREE.BoxGeometry(11.9, 4.6, 0.35), roofDarkMat);
           const board = new THREE.Mesh(new THREE.PlaneGeometry(11.5, 4.3), bm);
-          board.position.set(side * -(bw * 0.52), 10 + rng() * 14, bd * 0.4);
-          board.rotation.y = side > 0 ? -Math.PI * 0.16 : Math.PI * 0.16;
-          bg.add(board);
+          board.position.z = 0.22;
+          const bWrap = new THREE.Group();
+          bWrap.add(frame, board);
+          bWrap.position.set(side * -(bw * 0.52), 12 + rng() * 12, bd * 0.36);
+          bWrap.rotation.y = side > 0 ? -Math.PI * 0.14 : Math.PI * 0.14;
+          bg.add(bWrap);
         }
 
         this.group.add(bg);
-        this.buildings.push({ group: bg, lateral, sOff: i * bSpacing + rng() * 6, spacing: totalB });
+        this.buildings.push({ group: bg, lateral, sOff: i * bSpacing + rng() * 5, spacing: totalB });
       }
     }
 

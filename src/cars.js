@@ -278,13 +278,26 @@ export async function loadCarModel(carId, options = {}) {
         mName === 'back' ||
         mName === 'backdrop' ||
         mName.includes('ground_shadow') ||
-        mName.includes('studio_bg')
+        mName.includes('studio_bg') ||
+        (spec.id === 'lamborghini' && (nodeName === 'object_12' || mName === 'material.003'))
       ) {
         shouldRemove = true;
       }
 
       if ('envMapIntensity' in m) {
         m.envMapIntensity = Math.max(m.envMapIntensity || 1.0, 1.45);
+      }
+
+      // Convert KHR_materials_transmission to fast glossy tinted glass!
+      // Prevents Three.js from running a costly second full-scene transmission render pass every frame (2x FPS on mobile!).
+      if ('transmission' in m && m.transmission > 0) {
+        m.transmission = 0;
+        m.transparent = true;
+        m.opacity = Math.min(m.opacity ?? 1, 0.44);
+        m.roughness = Math.min(m.roughness ?? 0.1, 0.06);
+        m.metalness = Math.max(m.metalness ?? 0.15, 0.22);
+        m.envMapIntensity = Math.max(m.envMapIntensity || 1.4, 2.0);
+        m.depthWrite = false;
       }
 
       // Enhance opaque studio windshield & headlight glass on Ferrari 458 into sleek tinted glass!

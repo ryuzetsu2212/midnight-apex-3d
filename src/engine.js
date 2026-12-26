@@ -65,7 +65,7 @@ export class GameEngine {
 
     this.playerCar = null;
     this.customPlayerCar = null;
-    this.rivalCar = null;
+    this.rivals = []; // 5 AI supercar racers in GRAND PRIX mode!
 
     this.trafficPool = [];
     this.activeTraffic = [];
@@ -84,10 +84,10 @@ export class GameEngine {
     this._initVfx();
 
     this.state = 'garage';
-    this.mode = 'rush';
+    this.mode = 'race';
     this.themeId = 'night';
     this.quality = 'auto';
-    this.adaptiveDpr = 1.25;
+    this.adaptiveDpr = 1.45;
     this.fpsSamples = [];
     this.camMode = 0;
 
@@ -343,11 +343,11 @@ export class GameEngine {
     this.quality = q;
     const native = window.devicePixelRatio || 1;
     if (q === 'low') this.renderer.setPixelRatio(1.0);
-    else if (q === 'med') this.renderer.setPixelRatio(Math.min(native, 1.25));
-    else if (q === 'high') this.renderer.setPixelRatio(Math.min(native, 1.75));
+    else if (q === 'med') this.renderer.setPixelRatio(Math.min(native, 1.4));
+    else if (q === 'high') this.renderer.setPixelRatio(Math.min(native, 2.0));
     else {
-      const isMobileGpu = window.matchMedia?.('(pointer: coarse)').matches;
-      this.adaptiveDpr = Math.min(native, isMobileGpu ? 1.1 : 1.35);
+      // Crisp HD by default on Redmi 13C & desktop (never drops below 1.15x!)
+      this.adaptiveDpr = Math.min(native, 1.45);
       this.renderer.setPixelRatio(this.adaptiveDpr);
     }
     this.resize();
@@ -389,35 +389,59 @@ export class GameEngine {
     this.scene.add(this.playerCar.root);
   }
 
-  async _buildRivalCar(playerCarId) {
+  _clearRivals() {
+    for (const r of this.rivals) {
+      if (r.rig?.root) this.scene.remove(r.rig.root);
+    }
+    this.rivals = [];
+  }
+
+  async _buildRivalPack(playerCarId) {
     this._rivalLoadSeq = (this._rivalLoadSeq || 0) + 1;
     const seq = this._rivalLoadSeq;
-    if (this.rivalCar) {
-      this.scene.remove(this.rivalCar.root);
-      this.rivalCar = null;
-    }
-    if (this.mode !== 'duel') return;
-    // Prefer lightweight high-FPS studio GLB rivals so mobile stays butter-smooth
-    const fastIds = ['ferrari_458', 'gtr_r34', 'bmw_m3gtr', 'lamborghini'];
-    const pool = CARS.filter((c) => c.id !== playerCarId && fastIds.includes(c.id));
-    const chosen = pool[Math.floor(Math.random() * pool.length)] || CARS.find((c) => c.id !== playerCarId) || CARS[0];
-    this.rivalS = 26;
-    this.rivalLaneX = ROAD.LANE_CENTERS[2];
-    this.rivalTargetX = ROAD.LANE_CENTERS[2];
-    this.rivalSpeedMs = 70;
-    try {
-      const rig = await loadCarModel(chosen.id, {
-        paintHex: '#ff2ba6',
-        rimStyle: 'chrome',
-        glowHex: '#ff2ba6',
-      });
-      if (seq !== this._rivalLoadSeq || this.mode !== 'duel' || this.state === 'garage') return;
-      this.rivalCar = rig;
-      this.rivalCar.root.visible = true;
-      this.scene.add(this.rivalCar.root);
-    } catch {
-      /* ignore rival load failure */
-    }
+    this._clearRivals();
+    if (this.mode !== 'race') return;
+
+    // 5 real lightweight studio GLB supercar rivals in vibrant racing liveries!
+    const roster = [
+      { id: 'lamborghini', paint: '#ff5500', glow: '#ff8c00', skill: 0.94, lane: 2, s: 18 },
+      { id: 'gtr_r34',     paint: 'stock',   glow: '#00f0ff', skill: 0.89, lane: 0, s: 36 },
+      { id: 'porsche_911', paint: '#5ce010', glow: '#5eff1a', skill: 0.91, lane: 3, s: 56 },
+      { id: 'bmw_m3gtr',   paint: '#f7c600', glow: '#2b6cff', skill: 0.86, lane: 1, s: 78 },
+      { id: 'ferrari_458', paint: '#d9111c', glow: '#ff1c30', skill: 0.96, lane: 2, s: 102 },
+    ];
+    // Swap out duplicate of player's own car for McLaren P1 / Honda NSX so every grid car is distinct!
+    const fallbackId = playerCarId === 'mclaren' ? 'honda_nsx' : 'mclaren';
+    const slots = roster.map((entry) => ({
+      ...entry,
+      id: entry.id === playerCarId ? fallbackId : entry.id,
+      x: ROAD.LANE_CENTERS[entry.lane],
+      targetX: ROAD.LANE_CENTERS[entry.lane],
+      speedMs: 42,
+      stunTimer: 0,
+      weaveTimer: 1.5 + Math.random() * 2.5,
+      rig: null,
+    }));
+    this.rivals = slots;
+
+    // Load rival models concurrently without blocking race start
+    await Promise.all(
+      slots.map(async (slot) => {
+        try {
+          const rig = await loadCarModel(slot.id, {
+            paintHex: slot.paint,
+            rimStyle: 'chrome',
+            glowHex: slot.glow,
+          });
+          if (seq !== this._rivalLoadSeq || this.mode !== 'race' || this.state === 'garage') return;
+          slot.rig = rig;
+          rig.root.visible = true;
+          this.scene.add(rig.root);
+        } catch {
+          /* ignore individual rival load failure */
+        }
+      })
+    );
   }
 
   resetRunState() {
@@ -467,11 +491,9 @@ export class GameEngine {
     this.countdownTimer = 0;
     this.lastBeepStep = 4;
     this.scrapeCooldown = 0;
-    this.finishS = this.mode === 'duel' ? DUEL_DISTANCE : null;
-    this.rivalS = 24;
-    this.rivalLaneX = ROAD.LANE_CENTERS[2];
-    this.rivalTargetX = ROAD.LANE_CENTERS[2];
-    this.rivalSpeedMs = 68;
+    this.finishS = this.mode === 'race' ? DUEL_DISTANCE : null;
+    this.racePos = 6;
+    this.lastAnnouncedPos = 6;
     this.nextRampS = 145;
     this.nextBottleS = 75;
 
@@ -513,10 +535,10 @@ export class GameEngine {
   enterGarage() {
     this.state = 'garage';
     this.resetRunState();
+    this._clearRivals();
     this.world.setGarageMode(true);
     this.trafficGroup.visible = false;
     this.propsGroup.visible = false;
-    if (this.rivalCar) this.rivalCar.root.visible = false;
     if (this.playerCar) {
       this.playerCar.root.position.set(0, 0, 0);
       this.playerCar.root.rotation.set(0, 0, 0);
@@ -530,7 +552,7 @@ export class GameEngine {
 
   startRace(mode, upgrades = { engine: 0, turbo: 0, handling: 0, brakes: 0 }) {
     if (!this.playerCar) return false;
-    this.mode = mode || 'rush';
+    this.mode = mode || 'race';
     this.upgrades = upgrades;
     this.resetRunState();
 
@@ -541,10 +563,16 @@ export class GameEngine {
     this.world.setGarageMode(false);
     this.trafficGroup.visible = true;
     this.propsGroup.visible = true;
-    this._buildRivalCar(this.playerCar.spec.id);
+    this._buildRivalPack(this.playerCar.spec.id);
 
-    for (let s = 62; s < 330; s += 42) {
-      this._spawnTrafficWave(s, this.mode === 'duel' ? 1 : 2);
+    // Clean, realistic highway traffic (zero cluttered traffic jams! Grand Prix = pure supercar pack!)
+    if (this.mode === 'rush') {
+      for (let s = 88; s < 330; s += 62) this._spawnTrafficWave(s, 1);
+    } else if (this.mode === 'cruise') {
+      for (let s = 110; s < 330; s += 85) this._spawnTrafficWave(s, 1);
+    } else {
+      // Grand Prix: starting grid is 100% pure supercars; only 1-2 distant cars far ahead!
+      this._spawnTrafficWave(260, 1);
     }
     // Place first jump ramp and nitro bottles cleanly ahead!
     this._scheduleRampsAndBottles();
@@ -552,7 +580,8 @@ export class GameEngine {
     this.state = 'countdown';
     this.countdownTimer = 3.0;
     this.lastBeepStep = 4;
-    this.camX = this.playerX * 0.72;
+    this.camX = this.playerX * 0.90;
+    this.camLookX = this.playerX * 0.96;
     if (this.playerCar) {
       this.playerCar.root.visible = true;
       this.playerCar.root.position.set(this.playerX, 0, 0);
@@ -765,12 +794,18 @@ export class GameEngine {
   }
 
   _updateTraffic(dt) {
-    const desiredCount = this.mode === 'cruise' ? 9 : this.mode === 'duel' ? 8 : Math.min(18, 10 + Math.floor(this.playerS / 900));
+    // Much cleaner, open racing highway (zero bumper-to-bumper traffic jams!)
+    const desiredCount = this.mode === 'race'
+      ? 2
+      : this.mode === 'cruise'
+        ? 4
+        : Math.min(8, 5 + Math.floor(this.playerS / 1200));
     if (this.activeTraffic.length < desiredCount) {
-      const furthest = this.activeTraffic.reduce((m, t) => Math.max(m, t.s), this.playerS + 145);
-      const nextS = Math.max(this.playerS + 250, furthest + 30 + Math.random() * 20);
-      if (nextS < this.playerS + 345) {
-        this._spawnTrafficWave(nextS, this.mode === 'rush' && this.playerS > 1200 ? 2 : 1);
+      const furthest = this.activeTraffic.reduce((m, t) => Math.max(m, t.s), this.playerS + 180);
+      const spacing = this.mode === 'race' ? 115 : 58;
+      const nextS = Math.max(this.playerS + 255, furthest + spacing + Math.random() * 30);
+      if (nextS < this.playerS + 350) {
+        this._spawnTrafficWave(nextS, 1);
       }
     }
 
@@ -783,20 +818,19 @@ export class GameEngine {
 
       if (t.signalTimer <= 0 && t.lane === t.targetLane && t.cooldown <= 0 && t.type.id !== 'bus') {
         const dz = t.s - this.playerS;
-        if (dz > 50 && dz < 200 && Math.random() < dt * 0.16) {
+        if (dz > 55 && dz < 200 && Math.random() < dt * 0.12) {
           const dir = Math.random() < 0.5 ? -1 : 1;
           const cand = t.lane + dir;
           if (cand >= 0 && cand < ROAD.LANES) {
             const cx = ROAD.LANE_CENTERS[cand];
-            const blocked = this.activeTraffic.some((o) => o !== t && Math.abs(o.x - cx) < 2.3 && Math.abs(o.s - t.s) < 24);
-            const nearbyCount = this.activeTraffic.filter((o) => o !== t && Math.abs(o.s - t.s) < 16).length;
-            if (!blocked && nearbyCount < 2) {
+            const blocked = this.activeTraffic.some((o) => o !== t && Math.abs(o.x - cx) < 2.3 && Math.abs(o.s - t.s) < 28);
+            if (!blocked) {
               t.targetLane = cand;
-              t.signalTimer = 1.05;
+              t.signalTimer = 1.1;
             }
           }
         }
-        t.cooldown = 4 + Math.random() * 4;
+        t.cooldown = 5 + Math.random() * 5;
       }
 
       if (t.signalTimer > 0) {
@@ -805,7 +839,7 @@ export class GameEngine {
       } else if (t.targetLane !== t.lane) {
         const destX = ROAD.LANE_CENTERS[t.targetLane];
         const dx = destX - t.x;
-        const step = Math.sign(dx) * Math.min(Math.abs(dx), 2.5 * dt);
+        const step = Math.sign(dx) * Math.min(Math.abs(dx), 2.4 * dt);
         t.x += step;
         t.mesh.setSignal(Math.sign(dx), blinkOn);
         if (Math.abs(destX - t.x) < 0.04) {
@@ -855,49 +889,113 @@ export class GameEngine {
   }
 
   _updateRival(dt) {
-    if (!this.rivalCar || this.mode !== 'duel') return;
-    const gap = this.rivalS - this.playerS;
-    const baseTarget = this.playerCar.spec.physics.maxSpeedKmh / 3.6 * 0.91;
-    const rubber = Math.max(-13, Math.min(12, -gap * 0.085));
-    const targetSpeed = Math.max(48, baseTarget + rubber);
-    this.rivalSpeedMs += (targetSpeed - this.rivalSpeedMs) * Math.min(1, dt * 1.4);
-    this.rivalS += this.rivalSpeedMs * dt;
+    if (this.mode !== 'race' || !this.rivals.length) return;
+    const playerMaxMs = this.playerCar.spec.physics.maxSpeedKmh / 3.6;
+    let aheadCount = 0;
 
-    const danger = this.activeTraffic.find(
-      (t) => Math.abs(t.x - this.rivalLaneX) < 2.2 && t.s > this.rivalS && t.s - this.rivalS < 44
-    );
-    if (danger) {
-      let bestX = this.rivalLaneX;
-      let bestClear = -1;
-      for (const lx of ROAD.LANE_CENTERS) {
-        const nearest = this.activeTraffic
-          .filter((t) => Math.abs(t.x - lx) < 2.1 && t.s > this.rivalS - 4)
-          .reduce((m, t) => Math.min(m, t.s - this.rivalS), 999);
-        if (nearest > bestClear) { bestClear = nearest; bestX = lx; }
+    for (const r of this.rivals) {
+      const gap = r.s - this.playerS;
+      if (r.stunTimer > 0) {
+        r.stunTimer -= dt;
+        r.speedMs = Math.max(25, r.speedMs * (1 - dt * 1.8));
+      } else {
+        // Competitive Asphalt-9 pack racing AI with gentle rubber-banding so battles stay intense!
+        const baseTarget = playerMaxMs * (0.76 + r.skill * 0.17);
+        const rubber = Math.max(-14, Math.min(12, -gap * 0.065));
+        const targetSpeed = Math.max(46, Math.min(playerMaxMs * 1.04, baseTarget + rubber));
+        r.speedMs += (targetSpeed - r.speedMs) * Math.min(1, dt * 1.5);
       }
-      this.rivalTargetX = bestX;
+      r.s += r.speedMs * dt;
+      if (r.s > this.playerS) aheadCount++;
+
+      // Smooth obstacle avoidance & occasional racing lane changes
+      r.weaveTimer -= dt;
+      const danger = this.activeTraffic.find(
+        (t) => Math.abs(t.x - r.x) < 2.2 && t.s > r.s && t.s - r.s < 46
+      ) || this.rivals.find(
+        (o) => o !== r && Math.abs(o.x - r.x) < 2.2 && o.s > r.s && o.s - r.s < 18
+      );
+      if (danger || r.weaveTimer <= 0) {
+        let bestX = r.x;
+        let bestScore = -1e9;
+        for (const lx of ROAD.LANE_CENTERS) {
+          const tNear = this.activeTraffic
+            .filter((t) => Math.abs(t.x - lx) < 2.1 && t.s > r.s - 4)
+            .reduce((m, t) => Math.min(m, t.s - r.s), 999);
+          const rNear = this.rivals
+            .filter((o) => o !== r && Math.abs(o.x - lx) < 2.1 && Math.abs(o.s - r.s) < 16)
+            .length;
+          const sc = tNear - rNear * 240 - Math.abs(lx - r.x) * 1.2 + Math.random() * 6;
+          if (sc > bestScore) { bestScore = sc; bestX = lx; }
+        }
+        r.targetX = bestX;
+        r.weaveTimer = 2.2 + Math.random() * 3.0;
+      }
+
+      const dx = r.targetX - r.x;
+      r.x += Math.sign(dx) * Math.min(Math.abs(dx), 6.2 * dt);
+
+      // Wheel-to-wheel rival contact (sparks & clean arcade side-bump — never stops you dead!)
+      if (this.state === 'racing' && this.playerY < 1.0) {
+        const pdx = Math.abs(this.playerX - r.x);
+        const pdz = Math.abs(this.playerS - r.s);
+        if (pdx < 1.80 && pdz < 4.35) {
+          if (this.shockwaveActive) {
+            r.stunTimer = 1.6;
+            const dir = (r.x >= this.playerX ? 1 : -1) || 1;
+            r.targetX = Math.max(-5.55, Math.min(5.55, r.x + dir * 3.7));
+            this.knockdowns += 1;
+            this.score += 500;
+            this.nitro = Math.min(this.nitroMax, this.nitro + 12);
+            this.camShake = Math.max(this.camShake, 0.35);
+            for (let k = 0; k < 16; k++) {
+              this._spawnSpark(r.x, 0.65, -2.0, (Math.random() - 0.5) * 12, 2 + Math.random() * 5, (Math.random() - 0.5) * 6, '#e640ff');
+            }
+            this.cb.onKnockdown?.({ count: this.knockdowns });
+          } else {
+            const push = (this.playerX >= r.x ? 1 : -1) || 1;
+            this.playerX += push * 0.18;
+            r.x -= push * 0.18;
+            this.playerVx = push * 4.2;
+            this.camShake = Math.max(this.camShake, 0.22);
+            for (let k = 0; k < 6; k++) {
+              this._spawnSpark((this.playerX + r.x) * 0.5, 0.55, 0, push * 4, 2 + Math.random() * 3, 2, '#ffd866');
+            }
+            if (this.invulnTimer <= 0) {
+              this.cb.onCrash?.(0.38);
+              this.invulnTimer = 0.45;
+            }
+          }
+        }
+      }
+
+      if (r.rig) {
+        const dz = r.s - this.playerS;
+        const visible = dz >= ROAD.MIN_Z_BEHIND - 4 && dz <= ROAD.MAX_Z_AHEAD;
+        r.rig.root.visible = visible;
+        if (visible) {
+          const off = this.world.sampleOffset(dz);
+          const cosY = Math.cos(off.yaw);
+          const sinY = Math.sin(off.yaw);
+          r.rig.root.position.set(off.x + r.x * cosY, off.y, -dz + r.x * sinY);
+          r.rig.root.rotation.set(off.pitch * 0.6, -off.yaw - dx * 0.04, 0);
+          r.rig.spinWheels(r.speedMs * dt, -dx * 0.08);
+          r.rig.setNitro(r.stunTimer > 0 ? 0 : gap < -24 ? 2 : gap < -6 ? 1 : 0, this.time);
+        }
+      }
     }
 
-    const dx = this.rivalTargetX - this.rivalLaneX;
-    this.rivalLaneX += Math.sign(dx) * Math.min(Math.abs(dx), 6.5 * dt);
-
-    const dz = this.rivalS - this.playerS;
-    const visible = dz >= ROAD.MIN_Z_BEHIND && dz <= ROAD.MAX_Z_AHEAD;
-    this.rivalCar.root.visible = visible;
-    if (visible) {
-      const off = this.world.sampleOffset(dz);
-      const cosY = Math.cos(off.yaw);
-      const sinY = Math.sin(off.yaw);
-      this.rivalCar.root.position.set(off.x + this.rivalLaneX * cosY, off.y, -dz + this.rivalLaneX * sinY);
-      this.rivalCar.root.rotation.set(off.pitch * 0.6, -off.yaw - dx * 0.035, 0);
-      this.rivalCar.spinWheels(this.rivalSpeedMs * dt, -dx * 0.08);
-      this.rivalCar.setNitro(gap < -18 ? 2 : gap < -5 ? 1 : 0, this.time);
+    this.racePos = aheadCount + 1;
+    if (this.state === 'racing' && this.racePos < this.lastAnnouncedPos) {
+      this.cb.onOvertake?.({ pos: this.racePos });
     }
+    this.lastAnnouncedPos = this.racePos;
   }
 
   _checkCollisionsAndNearMisses(dt) {
-    const pHalfW = this.playerCar.spec.width * 0.44;
-    const pHalfL = this.playerCar.spec.length * 0.46;
+    // Forgiving arcade hitbox so weaving between supercars feels thrilling, never frustrating!
+    const pHalfW = this.playerCar.spec.width * 0.38;
+    const pHalfL = this.playerCar.spec.length * 0.43;
     const maxRoadX = ROAD.ROAD_WIDTH / 2 - pHalfW + 0.02;
 
     // 1. Guardrail scrape
@@ -1120,11 +1218,11 @@ export class GameEngine {
       if (this.fpsSamples.length >= 45) {
         const avg = this.fpsSamples.reduce((a, b) => a + b, 0) / this.fpsSamples.length;
         this.fpsSamples.length = 0;
-        if (avg < 38 && this.adaptiveDpr > 0.85) {
-          this.adaptiveDpr = Math.max(0.80, this.adaptiveDpr - 0.15);
+        if (avg < 32 && this.adaptiveDpr > 1.15) {
+          this.adaptiveDpr = Math.max(1.15, this.adaptiveDpr - 0.12);
           this.renderer.setPixelRatio(this.adaptiveDpr);
-        } else if (avg > 56 && this.adaptiveDpr < Math.min(window.devicePixelRatio || 1, 1.35)) {
-          this.adaptiveDpr = Math.min(window.devicePixelRatio || 1, 1.35, this.adaptiveDpr + 0.1);
+        } else if (avg > 54 && this.adaptiveDpr < Math.min(window.devicePixelRatio || 1, 1.6)) {
+          this.adaptiveDpr = Math.min(window.devicePixelRatio || 1, 1.6, this.adaptiveDpr + 0.1);
           this.renderer.setPixelRatio(this.adaptiveDpr);
         }
       }
@@ -1145,6 +1243,17 @@ export class GameEngine {
       }
       const throttle = Math.max(this.input.gas, this.input.autoGas ? 0.5 : 0);
       this.rpmNorm = 0.22 + throttle * 0.65 * Math.abs(Math.sin(this.time * 14));
+      // Keep the 5 rival supercars visible on the starting grid during 3-2-1 countdown!
+      for (const r of this.rivals) {
+        if (!r.rig) continue;
+        const dz = r.s - this.playerS;
+        const off = this.world.sampleOffset(dz);
+        const cosY = Math.cos(off.yaw);
+        const sinY = Math.sin(off.yaw);
+        r.rig.root.visible = true;
+        r.rig.root.position.set(off.x + r.x * cosY, off.y, -dz + r.x * sinY);
+        r.rig.root.rotation.set(off.pitch * 0.6, -off.yaw, 0);
+      }
       if (this.countdownTimer <= 0) {
         this.state = 'racing';
         this.cb.onCountdown?.(0);
@@ -1197,7 +1306,6 @@ export class GameEngine {
     const powerMult = this.nitroLevel === 2 ? phys.shockwavePower : this.nitroLevel === 1 ? phys.nitroPower : 1.0;
     const topMs = phys.maxSpeedMs * powerMult;
     if (this.airborne) {
-      // Minimal aerodynamic drag + nitro thrust if boosting through air
       if (this.nitroLevel > 0) this.speedMs += phys.accelRate * 0.35 * dt;
       else this.speedMs -= (1.4 + this.speedMs * 0.025) * dt;
     } else if (braking) {
@@ -1214,7 +1322,7 @@ export class GameEngine {
     const speedKmh = this.speedMs * 3.6;
     this.maxSpeedKmh = Math.max(this.maxSpeedKmh, speedKmh);
 
-    // Steering + Ballistic Mid-Air Lock!
+    // Effortless, Ultra-Smooth Asphalt-9 Arcade Steering + Ballistic Mid-Air Lock!
     const steerIn = this.input.steer;
     if (this.airborne) {
       // ZERO steering control in mid-air: car follows pure ballistic momentum from ramp launch!
@@ -1222,23 +1330,23 @@ export class GameEngine {
       this.playerVx *= Math.exp(-0.35 * dt);
       this.playerX += this.playerVx * dt;
     } else {
-      // Progressive smooth steering ramp-up & return-to-center (eliminates twitchy jerky feeling!)
-      const steerRate = Math.abs(steerIn) > Math.abs(this.steerSmooth) ? 7.2 : 10.5;
+      // Crisp, easy-to-control steering: zero frustrating invisible curve-push shoving you off-lane!
+      const isReleasing = Math.abs(steerIn) < 0.05;
+      const steerRate = isReleasing ? 14.5 : 8.5;
       this.steerSmooth += (steerIn - this.steerSmooth) * (1 - Math.exp(-steerRate * dt));
-      const curvedSteer = Math.sign(this.steerSmooth) * Math.pow(Math.abs(this.steerSmooth), 1.12);
-      const speedSteerScale = 0.42 + 0.58 * Math.min(1, this.speedMs / 26);
-      const curvePush = getCurvatureAt(this.playerS) * this.speedMs * this.speedMs * 0.20;
-      const targetVx = curvedSteer * phys.steerSpeed * speedSteerScale;
-      const lateralBlend = 1 - Math.exp(-(braking ? 6.8 : 9.2) * phys.grip * dt);
+      const curvedSteer = Math.sign(this.steerSmooth) * Math.pow(Math.abs(this.steerSmooth), 1.15);
+      const speedSteerScale = 0.50 + 0.50 * Math.min(1, this.speedMs / 22);
+      const targetVx = curvedSteer * (phys.steerSpeed * 0.80) * speedSteerScale;
+      // Fast clean damping when releasing steering so car locks dead-straight immediately!
+      const lateralBlend = 1 - Math.exp(-(isReleasing ? 14.0 : 10.5) * phys.grip * dt);
       this.playerVx += (targetVx - this.playerVx) * lateralBlend;
-      this.playerX += (this.playerVx - curvePush) * dt;
+      this.playerX += this.playerVx * dt;
     }
     this.playerS += this.speedMs * dt;
 
     // Weighty Realistic Airtime Gravity & Smooth Suspension Spring Landing!
     if (this.airborne) {
       this.airTime += dt;
-      // Heavy realistic gravity (35 m/s^2) so car falls crisply and never floats!
       this.playerVy -= 35.0 * dt;
       this.playerY += this.playerVy * dt;
       if (this.playerY <= 0) {
@@ -1248,7 +1356,6 @@ export class GameEngine {
         this.playerVy = 0;
         this.airborne = false;
 
-        // Smooth shock-absorber compression & nose dip on touchdown!
         this.suspVy = -Math.min(4.6, impactVy * 0.34);
         this.suspPitchV = -Math.min(1.5, impactVy * 0.10);
         this.camShake = Math.max(this.camShake, 0.28 * impactStrength);
@@ -1258,7 +1365,6 @@ export class GameEngine {
           this.score += pts;
           this.nitro = Math.min(this.nitroMax, this.nitro + 16);
         }
-        // Subtle touchdown dust/sparks at wheels
         for (let k = 0; k < 10; k++) {
           this._spawnSpark(
             this.playerX + (Math.random() - 0.5) * 1.6, 0.12, (Math.random() - 0.5) * 2.2,
@@ -1269,7 +1375,6 @@ export class GameEngine {
         this.cb.onLanding?.({ pts, airTime: this.airTime, impactStrength });
       }
     } else {
-      // Critically-damped automotive suspension spring-damper (silky smooth landing rebound!)
       const suspAcc = -74 * this.suspY - 13.2 * this.suspVy;
       this.suspVy += suspAcc * dt;
       this.suspY = Math.max(-0.22, Math.min(0.10, this.suspY + this.suspVy * dt));
@@ -1297,10 +1402,10 @@ export class GameEngine {
     this.steerVisual += (this.steerSmooth - this.steerVisual) * (1 - Math.exp(-10 * dt));
     const targetYaw = this.airborne
       ? this.airYaw
-      : Math.max(-0.15, Math.min(0.15, Math.atan2(-this.playerVx, Math.max(18, this.speedMs)) * 1.15));
-    this.carYaw += (targetYaw - this.carYaw) * (1 - Math.exp(-(this.airborne ? 2.0 : 10.5) * dt));
+      : Math.max(-0.14, Math.min(0.14, Math.atan2(-this.playerVx, Math.max(18, this.speedMs)) * 1.12));
+    this.carYaw += (targetYaw - this.carYaw) * (1 - Math.exp(-(this.airborne ? 2.0 : 11.0) * dt));
 
-    const targetRoll = this.airborne ? 0 : this.steerVisual * (0.042 + Math.min(0.028, speedKmh / 6500));
+    const targetRoll = this.airborne ? 0 : this.steerVisual * (0.040 + Math.min(0.025, speedKmh / 6500));
     const targetPitch = this.airborne
       ? Math.max(-0.22, Math.min(0.24, this.playerVy * 0.025))
       : this.onRamp
@@ -1314,7 +1419,6 @@ export class GameEngine {
     this.playerCar.root.rotation.y = this.carYaw;
     this.playerCar.bodyTilt.rotation.set(this.bodyPitch + (this.airborne ? 0 : this.suspPitch), 0, this.bodyRoll);
 
-    // Keep contact shadow anchored smoothly on the ground while airborne!
     this.playerCar.shadow.position.y = 0.015 - renderY;
     const shScale = Math.max(0.42, 1.0 - Math.max(0, this.playerY) * 0.14);
     this.playerCar.shadow.scale.set(shScale, shScale, 1);
@@ -1354,13 +1458,10 @@ export class GameEngine {
     this._updateParticles(dt);
     this._updateRaceCamera(dt, speedKmh);
 
-    if (this.mode === 'duel' && this.finishS !== null && this.playerS >= this.finishS) {
-      const won = this.playerS >= this.rivalS;
-      this.state = 'victory';
-      this.cb.onFinish?.({ won, reason: 'finish', time: this.raceTime });
-    } else if (this.mode === 'duel' && this.finishS !== null && this.rivalS >= this.finishS) {
-      this.state = 'gameover';
-      this.cb.onFinish?.({ won: false, reason: 'rival_won', time: this.raceTime });
+    if (this.mode === 'race' && this.finishS !== null && this.playerS >= this.finishS) {
+      const won = this.racePos === 1;
+      this.state = won ? 'victory' : 'gameover';
+      this.cb.onFinish?.({ won, reason: 'finish', pos: this.racePos, time: this.raceTime });
     }
 
     this.renderer.render(this.scene, this.camera);
@@ -1369,6 +1470,7 @@ export class GameEngine {
 
   getHudSnapshot() {
     const speedKmh = this.speedMs * 3.6;
+    const leaderS = this.rivals.length ? Math.max(...this.rivals.map((r) => r.s)) : 0;
     return {
       state: this.state,
       mode: this.mode,
@@ -1391,9 +1493,11 @@ export class GameEngine {
       inTunnel: isInsideTunnel(this.playerS),
       airborne: this.airborne,
       countdownTimer: this.countdownTimer,
-      duelGapM: this.mode === 'duel' ? this.playerS - this.rivalS : 0,
-      duelProgress: this.mode === 'duel' ? Math.min(1, this.playerS / DUEL_DISTANCE) : 0,
-      rivalProgress: this.mode === 'duel' ? Math.min(1, this.rivalS / DUEL_DISTANCE) : 0,
+      racePos: this.racePos || 1,
+      totalRacers: (this.rivals?.length || 0) + 1,
+      duelGapM: this.mode === 'race' ? this.playerS - leaderS : 0,
+      duelProgress: this.mode === 'race' ? Math.min(1, this.playerS / DUEL_DISTANCE) : 0,
+      rivalProgress: this.mode === 'race' ? Math.min(1, leaderS / DUEL_DISTANCE) : 0,
       raceTime: this.raceTime,
     };
   }

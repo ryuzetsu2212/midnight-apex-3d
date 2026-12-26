@@ -14,7 +14,8 @@ import { GameEngine } from './engine.js';
 import { SoundEngine } from './audio.js';
 import { loadCustomGLBCar } from './cars.js';
 
-const SAVE_KEY = 'midnight_apex_3d_v3';
+const SAVE_KEY = 'midnight_apex_3d_v4';
+const isTouchDevice = window.matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 
 function loadSave() {
   const defaults = {
@@ -23,7 +24,7 @@ function loadSave() {
     bestDistKm: 0,
     selectedCar: 'ferrari_458',
     customs: {},
-    settings: { ...DEFAULT_SETTINGS, showTouch: 'auto' },
+    settings: { ...DEFAULT_SETTINGS, autoGas: isTouchDevice, showTouch: 'auto' },
   };
   try {
     const raw = localStorage.getItem(SAVE_KEY);
@@ -36,6 +37,7 @@ function loadSave() {
       customs: parsed.customs || {},
     };
     if (!CARS.some((c) => c.id === merged.selectedCar)) merged.selectedCar = CARS[0].id;
+    if (!MODES.some((m) => m.id === merged.settings.mode)) merged.settings.mode = 'race';
     return merged;
   } catch {
     return defaults;
@@ -81,7 +83,6 @@ const keyHint = $('key-hint');
 const btnNitro = $('btn-nitro');
 const carLoadingEl = $('car-loading');
 
-const isTouchDevice = window.matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 let toastTimer = null;
 let damageTimer = null;
 let lastNitroTapMs = 0;
@@ -113,6 +114,10 @@ const engine = new GameEngine(canvasWrap, {
       sound.playBeep(true);
       setTimeout(() => { countdownBanner.hidden = true; }, 650);
     }
+  },
+  onOvertake({ pos }) {
+    sound.playPickup(pos === 1);
+    showToast(pos === 1 ? '🏆 1ST PLACE!' : `⚡ OVERTAKE! POS ${pos}/6`, pos === 1 ? '#ffd033' : '#00f0ff', 1000);
   },
   onNearMiss({ pts, combo }) {
     sound.playNearMiss(combo);
@@ -146,11 +151,11 @@ const engine = new GameEngine(canvasWrap, {
     clearTimeout(damageTimer);
     damageTimer = setTimeout(() => { damageFlash.style.opacity = '0'; }, 180);
   },
-  onFinish({ won, reason, time }) {
+  onFinish({ won, reason, pos, time }) {
     const snap = engine.getHudSnapshot();
     const earned = Math.max(
-      150,
-      Math.floor(snap.score * 0.14 + snap.distanceKm * 130 + snap.nearMisses * 60 + snap.knockdowns * 120 + (won ? 1000 : 0))
+      200,
+      Math.floor(snap.score * 0.14 + snap.distanceKm * 130 + snap.nearMisses * 60 + snap.knockdowns * 120 + (won ? 1200 : pos <= 3 ? 600 : 0))
     );
     save.credits += earned;
     const isNewBest = snap.score > save.bestScore;
@@ -158,14 +163,13 @@ const engine = new GameEngine(canvasWrap, {
     if (snap.distanceKm > save.bestDistKm) save.bestDistKm = snap.distanceKm;
     persist();
 
-    if (won) sound.playVictory();
+    if (won || (snap.mode === 'race' && pos <= 3)) sound.playVictory();
 
     $('result-badge').hidden = !isNewBest;
-    if (snap.mode === 'duel') {
-      $('result-title').textContent = won ? 'VICTORY!' : 'DEFEAT';
-      $('result-sub').textContent = won
-        ? `Rival beaten in ${time.toFixed(1)}s!`
-        : reason === 'rival_won' ? 'Rival crossed the finish first' : 'Run ended early';
+    if (snap.mode === 'race') {
+      const ord = ['1ST', '2ND', '3RD', '4TH', '5TH', '6TH'][(pos || 1) - 1] || `#${pos}`;
+      $('result-title').textContent = won ? '🏆 1ST PLACE!' : `FINISHED ${ord}`;
+      $('result-sub').textContent = `${engine.playerCar?.spec?.name || 'CAR'} · ${time.toFixed(1)}s · ${THEMES[engine.themeId].name}`;
     } else {
       $('result-title').textContent = reason === 'crash' ? 'TOTALED' : 'RUN COMPLETE';
       $('result-sub').textContent = `${engine.playerCar?.spec?.name || 'CAR'} · ${THEMES[engine.themeId].name}`;
@@ -536,7 +540,7 @@ async function beginRace() {
   syncSettingsUI();
   clearAllInputs();
   engine.startRace(save.settings.mode, cust.upgrades);
-  $('duel-bar').hidden = save.settings.mode !== 'duel';
+  $('duel-bar').hidden = save.settings.mode !== 'race';
   $('hud-lives').style.display = save.settings.mode === 'rush' ? 'flex' : 'none';
 }
 
@@ -732,11 +736,10 @@ function updateHud(snap) {
     comboPill.hidden = true;
   }
 
-  if (snap.mode === 'duel') {
-    const gap = Math.round(snap.duelGapM);
+  if (snap.mode === 'race') {
     const gapEl = $('duel-gap');
-    gapEl.textContent = `${gap >= 0 ? '+' : ''}${gap}m`;
-    gapEl.classList.toggle('behind', gap < 0);
+    gapEl.textContent = `POS ${snap.racePos}/${snap.totalRacers}`;
+    gapEl.classList.toggle('behind', snap.racePos > 1);
     $('duel-time').textContent = `${snap.raceTime.toFixed(1)}s`;
     $('duel-player-fill').style.width = `${(snap.duelProgress * 100).toFixed(1)}%`;
     $('duel-player-dot').style.left = `${(snap.duelProgress * 100).toFixed(1)}%`;

@@ -291,72 +291,172 @@ export function createRampTexture() {
   return tex;
 }
 
-export function createBuildingTexture(variant = 0, litChance = 0.65) {
-  const w = 256;
-  const h = 512;
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d');
-  const rng = mulberry32(4200 + variant * 173);
+/**
+ * High-Definition 1024x1024 Architectural Curtain-Wall Glass Skyscraper Texture Pair!
+ * Returns { map, emissiveMap } so unlit glass stays dark & mirror-reflective while
+ * lit office floors glow crisply with realistic interior depth (zero blocky pastel squares!).
+ */
+export function createBuildingTexture(variant = 0, litChance = 0.48) {
+  const w = 1024;
+  const h = 1024;
+  const mapCanvas = document.createElement('canvas');
+  mapCanvas.width = w;
+  mapCanvas.height = h;
+  const mctx = mapCanvas.getContext('2d');
 
-  const baseColors = ['#0c1226', '#131630', '#18142e', '#0e192b'];
-  ctx.fillStyle = baseColors[variant % baseColors.length];
-  ctx.fillRect(0, 0, w, h);
+  const emCanvas = document.createElement('canvas');
+  emCanvas.width = w;
+  emCanvas.height = h;
+  const ectx = emCanvas.getContext('2d');
 
-  // Glass skyscraper vertical steel mullions
-  ctx.fillStyle = 'rgba(130, 180, 255, 0.06)';
-  for (let x = 0; x < w; x += 24) {
-    ctx.fillRect(x, 0, 3, h);
-  }
+  const rng = mulberry32(4200 + variant * 317);
 
-  const cols = variant % 2 === 0 ? 8 : 6;
-  const rows = 28;
-  const padX = 5;
-  const padY = 4;
-  const cellW = w / cols;
-  const cellH = h / rows;
-
-  const palettes = [
-    ['#ffebb5', '#88d8ff', '#ff92d8', '#74fff0'],
-    ['#ffd484', '#5cb4ff', '#ff5cb8', '#eef8ff'],
-    ['#7ef0ff', '#ffaa54', '#c8f4ff', '#a888ff'],
+  // Realistic dark architectural steel & tinted glass base tones
+  const facadeBases = [
+    ['#0c1524', '#16243a'], // Midnight Sapphire Glass
+    ['#10151f', '#1d2534'], // Charcoal Obsidian Steel
+    ['#0d1a22', '#172e3a'], // Deep Teal Curtain Wall
+    ['#14131e', '#242136'], // Smoked Graphite Tower
   ];
-  const pal = palettes[variant % palettes.length];
+  const [colDark, colGlass] = facadeBases[variant % facadeBases.length];
 
-  for (let r = 1; r < rows - 1; r++) {
-    if (r % 9 === 0) {
-      ctx.fillStyle = 'rgba(0,0,0,0.52)';
-      ctx.fillRect(0, r * cellH, w, cellH);
+  const bgGrad = mctx.createLinearGradient(0, 0, 0, h);
+  bgGrad.addColorStop(0, colGlass);
+  bgGrad.addColorStop(0.5, colDark);
+  bgGrad.addColorStop(1, '#080c14');
+  mctx.fillStyle = bgGrad;
+  mctx.fillRect(0, 0, w, h);
+
+  ectx.fillStyle = '#000000';
+  ectx.fillRect(0, 0, w, h);
+
+  const floors = 24;
+  const bays = variant % 2 === 0 ? 16 : 12;
+  const floorH = h / floors;
+  const bayW = w / bays;
+
+  // Realistic warm/cool interior lighting palettes (authentic Tokyo / Dubai skyscrapers!)
+  const warmCols = ['#ffe3b3', '#ffd494', '#ffebb8', '#f7d8a8'];
+  const coolCols = ['#d6ecff', '#eef6ff', '#c2e2ff', '#e4f0ff'];
+
+  for (let r = 0; r < floors; r++) {
+    const y = r * floorH;
+    const isMechFloor = (r === 0 || r === 12);
+
+    // Concrete / brushed aluminum spandrel floor slab divider
+    mctx.fillStyle = '#0b0f18';
+    mctx.fillRect(0, y, w, floorH * 0.24);
+    mctx.fillStyle = 'rgba(180, 210, 255, 0.14)';
+    mctx.fillRect(0, y + floorH * 0.24, w, 2);
+
+    if (isMechFloor) {
+      // Dark architectural louver vents on mechanical floor
+      mctx.fillStyle = '#070a10';
+      mctx.fillRect(0, y + floorH * 0.26, w, floorH * 0.72);
+      mctx.fillStyle = 'rgba(120, 155, 200, 0.08)';
+      for (let lx = 8; lx < w; lx += 16) {
+        mctx.fillRect(lx, y + floorH * 0.32, 6, floorH * 0.56);
+      }
       continue;
     }
-    const rowLit = rng() > 0.22;
-    for (let c = 0; c < cols; c++) {
-      if (rowLit && rng() < litChance) {
-        ctx.fillStyle = pal[Math.floor(rng() * pal.length)];
-        ctx.globalAlpha = 0.55 + rng() * 0.45;
-        ctx.fillRect(c * cellW + padX, r * cellH + padY, cellW - padX * 2, cellH - padY * 2);
+
+    // Realistic office cluster lighting (several adjacent bays lit in one office suite!)
+    let suiteLit = rng() < litChance;
+    let suiteColor = rng() < 0.62
+      ? warmCols[Math.floor(rng() * warmCols.length)]
+      : coolCols[Math.floor(rng() * coolCols.length)];
+    let suiteBrightness = 0.55 + rng() * 0.42;
+
+    for (let c = 0; c < bays; c++) {
+      if (c % 3 === 0 && rng() < 0.55) {
+        suiteLit = rng() < litChance;
+        suiteColor = rng() < 0.62
+          ? warmCols[Math.floor(rng() * warmCols.length)]
+          : coolCols[Math.floor(rng() * coolCols.length)];
+        suiteBrightness = 0.48 + rng() * 0.48;
+      }
+
+      const x = c * bayW;
+      const wx = x + 4;
+      const wy = y + floorH * 0.28;
+      const ww = bayW - 8;
+      const wh = floorH * 0.66;
+
+      if (suiteLit && rng() > 0.14) {
+        // Interior room depth gradient (bright ceiling fluorescent strip -> softer desk zone!)
+        const wg = mctx.createLinearGradient(0, wy, 0, wy + wh);
+        wg.addColorStop(0.0, '#ffffff');
+        wg.addColorStop(0.28, suiteColor);
+        wg.addColorStop(1.0, 'rgba(30, 38, 52, 0.72)');
+        mctx.globalAlpha = suiteBrightness;
+        mctx.fillStyle = wg;
+        mctx.fillRect(wx, wy, ww, wh);
+
+        // Matching crisp emissive glow ONLY inside the lit window pane
+        const eg = ectx.createLinearGradient(0, wy, 0, wy + wh);
+        eg.addColorStop(0.0, suiteColor);
+        eg.addColorStop(0.45, suiteColor);
+        eg.addColorStop(1.0, 'rgba(20, 24, 34, 0.25)');
+        ectx.globalAlpha = suiteBrightness * 0.92;
+        ectx.fillStyle = eg;
+        ectx.fillRect(wx, wy, ww, wh);
+
+        // Occasional subtle half-drawn window blinds or vertical office partition
+        if (rng() > 0.62) {
+          mctx.globalAlpha = 0.42;
+          mctx.fillStyle = '#090d16';
+          mctx.fillRect(wx, wy, ww, wh * (0.25 + rng() * 0.35));
+          ectx.globalAlpha = 0.55;
+          ectx.fillStyle = '#000000';
+          ectx.fillRect(wx, wy, ww, wh * 0.28);
+        }
       } else {
-        ctx.fillStyle = 'rgba(6,8,16,0.88)';
-        ctx.globalAlpha = 1;
-        ctx.fillRect(c * cellW + padX, r * cellH + padY, cellW - padX * 2, cellH - padY * 2);
+        // Dark reflective architectural glass pane with subtle diagonal sky sheen
+        const dg = mctx.createLinearGradient(wx, wy, wx + ww, wy + wh);
+        dg.addColorStop(0, 'rgba(70, 108, 156, 0.24)');
+        dg.addColorStop(0.5, 'rgba(16, 26, 44, 0.85)');
+        dg.addColorStop(1, 'rgba(8, 12, 22, 0.96)');
+        mctx.globalAlpha = 1;
+        mctx.fillStyle = dg;
+        mctx.fillRect(wx, wy, ww, wh);
       }
     }
+    mctx.globalAlpha = 1;
+    ectx.globalAlpha = 1;
   }
-  ctx.globalAlpha = 1;
 
-  // Vertical glowing cyberpunk accent strips on building corners!
-  const neons = ['#00f0ff', '#ff2ba6', '#ffb800', '#6d7cff'];
-  const nc = neons[variant % neons.length];
-  ctx.fillStyle = nc;
-  ctx.fillRect(0, 4, w, 7);
-  ctx.fillRect(0, 0, 5, h);
-  ctx.fillRect(w - 5, 0, 5, h);
+  // Razor-crisp brushed aluminum vertical curtain-wall mullions
+  for (let c = 0; c <= bays; c++) {
+    const x = Math.round(c * bayW);
+    mctx.fillStyle = '#090d14';
+    mctx.fillRect(x - 3, 0, 6, h);
+    mctx.fillStyle = 'rgba(180, 210, 245, 0.22)';
+    mctx.fillRect(x - 1, 0, 2, h);
+    ectx.fillStyle = '#000000';
+    ectx.fillRect(x - 3, 0, 6, h);
+  }
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  return tex;
+  // Subtle architectural white/amber crown light line at top edge only (NO cheap pink borders!)
+  const crownCols = ['#e6f4ff', '#ffe2a8', '#8ce8ff', '#fff0d4'];
+  const cc = crownCols[variant % crownCols.length];
+  mctx.fillStyle = cc;
+  mctx.fillRect(0, 0, w, 6);
+  ectx.fillStyle = cc;
+  ectx.fillRect(0, 0, w, 6);
+
+  const map = new THREE.CanvasTexture(mapCanvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.anisotropy = 8;
+
+  const emissiveMap = new THREE.CanvasTexture(emCanvas);
+  emissiveMap.colorSpace = THREE.SRGBColorSpace;
+  emissiveMap.wrapS = THREE.RepeatWrapping;
+  emissiveMap.wrapT = THREE.RepeatWrapping;
+  emissiveMap.anisotropy = 8;
+
+  return { map, emissiveMap };
 }
 
 export function createHighwaySignTexture(title, subtitle, accent = '#009e60') {
@@ -540,8 +640,8 @@ export function createGarageFloorTexture() {
 }
 
 export function createEnvironmentMap(renderer, theme) {
-  const w = 512;
-  const h = 256;
+  const w = 1024;
+  const h = 512;
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
@@ -550,26 +650,26 @@ export function createEnvironmentMap(renderer, theme) {
   const g = ctx.createLinearGradient(0, 0, 0, h);
   g.addColorStop(0.0, theme.envTop);
   g.addColorStop(0.44, theme.envMid);
-  g.addColorStop(0.49, '#ffffff');
+  g.addColorStop(0.495, '#ffffff');
   g.addColorStop(0.53, theme.neonA || '#00f0ff');
   g.addColorStop(0.62, theme.envMid);
   g.addColorStop(1.0, theme.envBottom);
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, w, h);
 
-  // High-contrast studio & highway light strips that create razor reflections across clearcoat cars!
+  // Crisp studio & highway overhead reflection strips for razor-sharp car clearcoat & glass skyscrapers
   const strips = [
-    { x: 25,  y: 22, rw: 145, rh: 18, col: '#ffffff' },
-    { x: 195, y: 18, rw: 170, rh: 20, col: '#fff1e0' },
-    { x: 385, y: 26, rw: 110, rh: 16, col: '#d4f3ff' },
-    { x: 15,  y: 88, rw: 110, rh: 14, col: theme.neonA || '#00f0ff' },
-    { x: 245, y: 94, rw: 130, rh: 16, col: theme.neonB || '#ff2ba6' },
-    { x: 410, y: 84, rw: 90,  rh: 14, col: '#ffbe4d' },
+    { x: 50,  y: 44,  rw: 290, rh: 30, col: '#ffffff' },
+    { x: 390, y: 36,  rw: 340, rh: 34, col: '#fff5e6' },
+    { x: 770, y: 52,  rw: 220, rh: 28, col: '#d8f4ff' },
+    { x: 30,  y: 176, rw: 220, rh: 24, col: theme.neonA || '#00f0ff' },
+    { x: 490, y: 188, rw: 260, rh: 28, col: theme.neonB || '#ff2ba6' },
+    { x: 820, y: 168, rw: 180, rh: 24, col: '#ffc65c' },
   ];
   for (const st of strips) {
     ctx.fillStyle = st.col;
     ctx.shadowColor = st.col;
-    ctx.shadowBlur = 18;
+    ctx.shadowBlur = 28;
     ctx.fillRect(st.x, st.y, st.rw, st.rh);
   }
   ctx.shadowBlur = 0;

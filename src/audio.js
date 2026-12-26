@@ -1,33 +1,63 @@
-// REAL RECORDED CAR ENGINE & SUSPENSION AUDIO ENGINE (Web Audio API)
-// Uses ONE genuine microphone-recorded engine loop per car family (zero clashing synth soup!)
-// + real Ferrari 458 / Lamborghini V12 / GT-R exhaust rev showcase clips
-// + multi-layered car landing impact (heavy suspension thump + rebound + tire touchdown chirp!)
+// AUTHENTIC 4-BAND DYNO-RECORDED SUPERCAR AUDIO ENGINE (Commercial Multi-RPM Banks — ZERO Lawnmower Buzz!)
+// Uses genuine 4-zone dyno recordings (Idle + Low + Med + High + Off-Throttle) per car family
+// with tight ±25% pitch windows so real exhaust formants NEVER buzz or whine!
+// Plus real recorded suspension Bump, Exhaust Backfire, Turbo Spool, BOV Flutter, Gear Shift & Asphalt Skid!
 
 const SAMPLE_URLS = {
-  real_ferrari: './audio/real_ferrari_loop.wav',
-  real_v12:     './audio/real_v12_loop.wav',
-  real_gtr:     './audio/real_gtr_loop.wav',
-  real_m3:      './audio/real_m3_loop.wav',
-  real_v8:      './audio/real_v8_loop.wav',
-  road_roll:    './audio/road_roll.mp3',
-  tire_skid:    './audio/tire_skid.mp3',
-  shift_1:      './audio/shift_1.mp3',
-  crash_big:    './audio/crash_big.mp3',
-  crash_crunch: './audio/crash_crunch.mp3',
-  crash_thud:   './audio/crash_thud.mp3',
-  lambo_rev:    './audio/lambo_v12_raw.mp3',
-  ferrari_rev:  './audio/ferrari_458_raw.mp3',
-  gtr_rev:      './audio/gtr_raw.mp3',
+  // Bank S1 (Sport1 — Ferrari 458 / McLaren P1)
+  s1_idle: './audio/s1_idle.wav',
+  s1_low:  './audio/s1_low.wav',
+  s1_med:  './audio/s1_med.wav',
+  s1_high: './audio/s1_high.wav',
+  s1_off:  './audio/s1_off.wav',
+
+  // Bank S2 (Sport2 — Lamborghini Centenario V12 / Porsche 911 / Honda NSX-R)
+  s2_idle: './audio/s2_idle.wav',
+  s2_low:  './audio/s2_low.wav',
+  s2_med:  './audio/s2_med.wav',
+  s2_high: './audio/s2_high.wav',
+  s2_off:  './audio/s2_off.wav',
+
+  // Bank E36 (BMW M3 GTR / Nissan GT-R R34 & R35)
+  e36_idle: './audio/e36_idle.wav',
+  e36_low:  './audio/e36_low.wav',
+  e36_med:  './audio/e36_med.wav',
+  e36_high: './audio/e36_high.wav',
+  e36_off:  './audio/e36_off.wav',
+
+  // Real recorded automotive SFX
+  real_bump:      './audio/real_bump.wav',
+  real_backfire1: './audio/real_backfire1.wav',
+  real_backfire2: './audio/real_backfire2.wav',
+  real_turbo:     './audio/real_turbo.wav',
+  real_bov:       './audio/real_bov.wav',
+  real_shift:     './audio/real_shift.wav',
+  real_skid:      './audio/real_skid.wav',
+  road_roll:      './audio/road_roll.mp3',
+  crash_big:      './audio/crash_big.mp3',
+  crash_crunch:   './audio/crash_crunch.mp3',
+  crash_thud:     './audio/crash_thud.mp3',
+
+  // Real supercar exhaust showcase clips for Garage REV button
+  lambo_rev:   './audio/lambo_v12_raw.mp3',
+  ferrari_rev: './audio/ferrari_458_raw.mp3',
+  gtr_rev:     './audio/gtr_raw.mp3',
 };
 
-// Each car profile maps to ONE true microphone-recorded car loop with calibrated idle-to-redline playbackRate!
 const CAR_SOUND_PROFILES = {
-  ferrari:   { loopKey: 'real_ferrari', minRate: 0.56, maxRate: 2.28, bassGain: 4.5, midPeakHz: 950,  midGain: 3.0, turbo: 0.08, crackle: 0.55 },
-  v12:       { loopKey: 'real_v12',     minRate: 0.62, maxRate: 2.38, bassGain: 5.5, midPeakHz: 820,  midGain: 3.5, turbo: 0.0,  crackle: 0.65 },
-  jdm_turbo: { loopKey: 'real_gtr',     minRate: 0.44, maxRate: 1.76, bassGain: 6.0, midPeakHz: 680,  midGain: 2.5, turbo: 0.85, crackle: 0.72 },
-  v8_race:   { loopKey: 'real_m3',      minRate: 0.52, maxRate: 2.12, bassGain: 6.5, midPeakHz: 740,  midGain: 3.2, turbo: 0.15, crackle: 0.60 },
-  flat6:     { loopKey: 'real_v8',      minRate: 0.64, maxRate: 2.32, bassGain: 4.2, midPeakHz: 1050, midGain: 3.2, turbo: 0.12, crackle: 0.50 },
+  ferrari:   { bank: 's1',  pitchBias: 1.04, bassGain: 4.5, turbo: 0.12, backfire: 0.65 },
+  v12:       { bank: 's2',  pitchBias: 1.06, bassGain: 5.5, turbo: 0.0,  backfire: 0.78 },
+  jdm_turbo: { bank: 'e36', pitchBias: 0.98, bassGain: 6.2, turbo: 0.90, backfire: 0.85 },
+  v8_race:   { bank: 'e36', pitchBias: 0.92, bassGain: 6.8, turbo: 0.15, backfire: 0.72 },
+  flat6:     { bank: 's2',  pitchBias: 1.00, bassGain: 4.8, turbo: 0.10, backfire: 0.58 },
 };
+
+function triWeight(x, center, halfWidth) {
+  const d = Math.abs(x - center) / halfWidth;
+  if (d >= 1) return 0;
+  // Equal-power raised cosine fade so crossfades between RPM zones are 100% seamless!
+  return Math.cos(d * Math.PI * 0.5);
+}
 
 export class SoundEngine {
   constructor() {
@@ -42,11 +72,10 @@ export class SoundEngine {
     this.lastGear = 1;
     this.lastThrottle = 0;
     this.shiftDip = 0;
-    this.smoothedRpm = 0.15;
+    this.smoothedRpm = 0.14;
     this.activeRevSource = null;
 
-    // Dedicated engine loop nodes (only the active car's true engine loop plays at gain > 0!)
-    this.engineLoops = {};
+    this.banks = {}; // bankId -> { idle, low, med, high, off }
     this.envLoops = {};
   }
 
@@ -57,60 +86,49 @@ export class SoundEngine {
       this.ctx = new AC();
 
       this.compressor = this.ctx.createDynamicsCompressor();
-      this.compressor.threshold.value = -10;
+      this.compressor.threshold.value = -9;
       this.compressor.knee.value = 14;
-      this.compressor.ratio.value = 4.2;
+      this.compressor.ratio.value = 4.0;
       this.compressor.attack.value = 0.004;
       this.compressor.release.value = 0.15;
 
       this.master = this.ctx.createGain();
-      this.master.gain.value = this.muted ? 0 : 0.78;
+      this.master.gain.value = this.muted ? 0 : 0.82;
       this.compressor.connect(this.master).connect(this.ctx.destination);
 
-      // Engine acoustic chain: engineBus -> warm bass shelf -> exhaust body peaking EQ -> load lowpass -> compressor + tunnel reverb
+      // Warm automotive exhaust bus + acoustic tunnel slapback
       this.engineBus = this.ctx.createGain();
       this.engineBus.gain.value = 0;
 
       this.bassShelf = this.ctx.createBiquadFilter();
       this.bassShelf.type = 'lowshelf';
-      this.bassShelf.frequency.value = 165;
-      this.bassShelf.gain.value = 5.0;
-
-      this.exhaustPeak = this.ctx.createBiquadFilter();
-      this.exhaustPeak.type = 'peaking';
-      this.exhaustPeak.frequency.value = 880;
-      this.exhaustPeak.Q.value = 1.1;
-      this.exhaustPeak.gain.value = 3.0;
+      this.bassShelf.frequency.value = 155;
+      this.bassShelf.gain.value = 5.2;
 
       this.throttleFilter = this.ctx.createBiquadFilter();
       this.throttleFilter.type = 'lowpass';
-      this.throttleFilter.frequency.value = 4800;
-      this.throttleFilter.Q.value = 0.65;
+      this.throttleFilter.frequency.value = 6500;
+      this.throttleFilter.Q.value = 0.6;
 
-      // Tunnel acoustic slapback echo
       this.tunnelDelay = this.ctx.createDelay(0.25);
-      this.tunnelDelay.delayTime.value = 0.058;
+      this.tunnelDelay.delayTime.value = 0.056;
       this.tunnelFeedback = this.ctx.createGain();
       this.tunnelFeedback.gain.value = 0.36;
       this.tunnelWet = this.ctx.createGain();
       this.tunnelWet.gain.value = 0;
       this.tunnelDelay.connect(this.tunnelFeedback).connect(this.tunnelDelay);
 
-      this.engineBus
-        .connect(this.bassShelf)
-        .connect(this.exhaustPeak)
-        .connect(this.throttleFilter);
+      this.engineBus.connect(this.bassShelf).connect(this.throttleFilter);
       this.throttleFilter.connect(this.compressor);
       this.throttleFilter.connect(this.tunnelDelay);
       this.tunnelDelay.connect(this.tunnelWet).connect(this.compressor);
 
-      // Filtered noise buffer for wind rush, nitro jet, exhaust pops, and turbo flutter
+      // Filtered noise buffer for nitro jet afterburner & airborne wind rush
       const bLen = this.ctx.sampleRate * 1.5;
       this.noiseBuf = this.ctx.createBuffer(1, bLen, this.ctx.sampleRate);
       const nd = this.noiseBuf.getChannelData(0);
       for (let i = 0; i < bLen; i++) nd[i] = Math.random() * 2 - 1;
 
-      // Nitro jet / air rush bus
       const nSrc = this.ctx.createBufferSource();
       nSrc.buffer = this.noiseBuf;
       nSrc.loop = true;
@@ -123,7 +141,6 @@ export class SoundEngine {
       nSrc.connect(this.nitroFilter).connect(this.nitroGain).connect(this.compressor);
       nSrc.start();
 
-      // Airborne wind whoosh bus (subtle rush of air when flying off jump ramps!)
       const wSrc = this.ctx.createBufferSource();
       wSrc.buffer = this.noiseBuf;
       wSrc.loop = true;
@@ -135,15 +152,6 @@ export class SoundEngine {
       this.windGain.gain.value = 0;
       wSrc.connect(this.windFilter).connect(this.windGain).connect(this.compressor);
       wSrc.start();
-
-      // Subtle turbo spool whine (only for turbo cars like GT-R R34/R35)
-      this.turboOsc = this.ctx.createOscillator();
-      this.turboOsc.type = 'sine';
-      this.turboOsc.frequency.value = 2100;
-      this.turboGain = this.ctx.createGain();
-      this.turboGain.gain.value = 0;
-      this.turboOsc.connect(this.turboGain).connect(this.compressor);
-      this.turboOsc.start();
     }
 
     if (this.ctx.state === 'suspended') {
@@ -158,12 +166,14 @@ export class SoundEngine {
 
   async _preloadAllSamples() {
     const coreKeys = [
-      'real_ferrari', 'real_v12', 'real_gtr', 'real_m3', 'real_v8',
-      'road_roll', 'tire_skid', 'shift_1', 'crash_big', 'crash_crunch', 'crash_thud',
+      's1_idle', 's1_low', 's1_med', 's1_high', 's1_off',
+      's2_idle', 's2_low', 's2_med', 's2_high', 's2_off',
+      'e36_idle', 'e36_low', 'e36_med', 'e36_high', 'e36_off',
+      'real_bump', 'real_backfire1', 'real_backfire2', 'real_turbo', 'real_bov', 'real_shift', 'real_skid',
+      'road_roll', 'crash_big', 'crash_crunch', 'crash_thud',
     ];
     await Promise.all(coreKeys.map((k) => this._loadOne(k)));
     this._startLoops();
-    // Preload garage rev showcase clips asynchronously
     ['ferrari_rev', 'lambo_rev', 'gtr_rev'].forEach((k) => this._loadOne(k));
   }
 
@@ -186,15 +196,15 @@ export class SoundEngine {
     if (this.loopsStarted || !this.ctx) return;
     this.loopsStarted = true;
 
-    const makeLoop = (key, dest, trimStart = 0.0, trimEndPad = 0.0) => {
+    const makeLoop = (key, dest, trimStart = 0, trimEnd = 0) => {
       const buf = this.buffers[key];
       if (!buf) return null;
       const src = this.ctx.createBufferSource();
       src.buffer = buf;
       src.loop = true;
-      if (trimStart > 0 && buf.duration > trimStart + trimEndPad + 0.15) {
+      if (trimStart > 0 && buf.duration > trimStart + trimEnd + 0.15) {
         src.loopStart = trimStart;
-        src.loopEnd = buf.duration - trimEndPad;
+        src.loopEnd = buf.duration - trimEnd;
       }
       const gain = this.ctx.createGain();
       gain.gain.value = 0;
@@ -203,37 +213,36 @@ export class SoundEngine {
       return { src, gain };
     };
 
-    // Real seamless microphone-recorded engine loops (WAVs have zero encoder padding -> loop 0..end seamlessly!)
-    for (const k of ['real_ferrari', 'real_v12', 'real_gtr', 'real_m3', 'real_v8']) {
-      this.engineLoops[k] = makeLoop(k, this.engineBus, 0, 0);
+    for (const bankId of ['s1', 's2', 'e36']) {
+      this.banks[bankId] = {
+        idle: makeLoop(`${bankId}_idle`, this.engineBus),
+        low:  makeLoop(`${bankId}_low`,  this.engineBus),
+        med:  makeLoop(`${bankId}_med`,  this.engineBus),
+        high: makeLoop(`${bankId}_high`, this.engineBus),
+        off:  makeLoop(`${bankId}_off`,  this.engineBus),
+      };
     }
 
-    // Real tire road roll & tire skid loops (MP3s trimmed slightly for seamless edges)
-    this.envLoops.roll = makeLoop('road_roll', this.compressor, 0.08, 0.08);
-    this.envLoops.skid = makeLoop('tire_skid', this.compressor, 0.08, 0.08);
+    this.envLoops.roll  = makeLoop('road_roll',  this.compressor, 0.08, 0.08);
+    this.envLoops.skid  = makeLoop('real_skid',  this.compressor);
+    this.envLoops.turbo = makeLoop('real_turbo', this.compressor);
   }
 
   setMuted(muted) {
     this.muted = muted;
     if (this.master && this.ctx) {
-      this.master.gain.setTargetAtTime(muted ? 0 : 0.78, this.ctx.currentTime, 0.04);
+      this.master.gain.setTargetAtTime(muted ? 0 : 0.82, this.ctx.currentTime, 0.04);
     }
   }
 
   setEngineType(profileId) {
     this.profile = CAR_SOUND_PROFILES[profileId] ? profileId : 'ferrari';
-    if (this.ctx && this.bassShelf && this.exhaustPeak) {
+    if (this.ctx && this.bassShelf) {
       const p = CAR_SOUND_PROFILES[this.profile];
-      const now = this.ctx.currentTime;
-      this.bassShelf.gain.setTargetAtTime(p.bassGain, now, 0.06);
-      this.exhaustPeak.frequency.setTargetAtTime(p.midPeakHz, now, 0.06);
-      this.exhaustPeak.gain.setTargetAtTime(p.midGain, now, 0.06);
+      this.bassShelf.gain.setTargetAtTime(p.bassGain, this.ctx.currentTime, 0.06);
     }
   }
 
-  /**
-   * Plays an ACTUAL recorded Ferrari 458 / Lamborghini V12 / Nissan GT-R exhaust clip in the Garage!
-   */
   async playRealRevClip(clipKey = 'ferrari_rev') {
     this.unlock();
     if (!this.ctx || this.muted) return;
@@ -249,8 +258,8 @@ export class SoundEngine {
     const now = this.ctx.currentTime;
     const dur = Math.min(3.6, buf.duration);
     g.gain.setValueAtTime(0.01, now);
-    g.gain.linearRampToValueAtTime(0.80, now + 0.08);
-    g.gain.setValueAtTime(0.80, now + Math.max(0.2, dur - 0.35));
+    g.gain.linearRampToValueAtTime(0.82, now + 0.08);
+    g.gain.setValueAtTime(0.82, now + Math.max(0.2, dur - 0.35));
     g.gain.exponentialRampToValueAtTime(0.001, now + dur);
     src.connect(g).connect(this.compressor);
     src.start(now);
@@ -279,7 +288,6 @@ export class SoundEngine {
       g.gain.setValueAtTime(volume, now + Math.max(0.02, duration * 0.65));
       g.gain.exponentialRampToValueAtTime(0.001, now + duration);
     }
-
     if (filterFreq) {
       const f = this.ctx.createBiquadFilter();
       f.type = 'lowpass';
@@ -300,9 +308,9 @@ export class SoundEngine {
       this.engineBus.gain.setTargetAtTime(0, now, 0.12);
       this.nitroGain.gain.setTargetAtTime(0, now, 0.08);
       this.windGain.gain.setTargetAtTime(0, now, 0.08);
-      this.turboGain.gain.setTargetAtTime(0, now, 0.08);
       if (this.envLoops.roll) this.envLoops.roll.gain.gain.setTargetAtTime(0, now, 0.10);
       if (this.envLoops.skid) this.envLoops.skid.gain.gain.setTargetAtTime(0, now, 0.08);
+      if (this.envLoops.turbo) this.envLoops.turbo.gain.gain.setTargetAtTime(0, now, 0.08);
       return;
     }
 
@@ -310,63 +318,82 @@ export class SoundEngine {
     const nitroActive = nitroLevel > 0;
     const shockwave = nitroLevel === 2;
 
-    // Gear-shift clunk + exhaust crackle + turbo BOV flutter
+    // REAL gear-shift clunk + REAL exhaust backfire bang + REAL turbo BOV flutter!
     if (gear > this.lastGear && rpmNorm > 0.20) {
       this.shiftDip = 0.085;
-      this._playOneShot('shift_1', 0.50, 0.96 + Math.random() * 0.12);
-      if (p.crackle > 0.35 && throttle > 0.4) this.playExhaustPop(0.24 * p.crackle);
-      if (p.turbo > 0.3) this.playTurboFlutter(0.20 * p.turbo);
+      this._playOneShot('real_shift', 0.50, 0.96 + Math.random() * 0.10, null, 0.22);
+      if (p.backfire > 0.4 && throttle > 0.4) {
+        this._playOneShot(Math.random() < 0.5 ? 'real_backfire1' : 'real_backfire2', 0.42 * p.backfire, 0.94 + Math.random() * 0.14);
+      }
+      if (p.turbo > 0.3) {
+        this._playOneShot('real_bov', 0.40 * p.turbo, 1.0 + Math.random() * 0.12, null, 0.42);
+      }
     } else if (gear < this.lastGear && speedKmh > 65) {
-      this._playOneShot('shift_1', 0.30, 0.80);
-      if (p.crackle > 0.4) this.playExhaustPop(0.20 * p.crackle);
+      this._playOneShot('real_shift', 0.30, 0.82, null, 0.18);
+      if (p.backfire > 0.45) {
+        this._playOneShot('real_backfire2', 0.34 * p.backfire, 0.90);
+      }
     }
-    if (this.lastThrottle > 0.65 && throttle < 0.18 && rpmNorm > 0.52) {
-      if (p.turbo > 0.3) this.playTurboFlutter(0.18 * p.turbo);
-      if (p.crackle > 0.4) this.playExhaustPop(0.22 * p.crackle);
+    if (this.lastThrottle > 0.65 && throttle < 0.18 && rpmNorm > 0.48) {
+      if (p.turbo > 0.3) this._playOneShot('real_bov', 0.44 * p.turbo, 0.98, null, 0.45);
+      if (p.backfire > 0.45) this._playOneShot('real_backfire1', 0.36 * p.backfire, 0.95);
     }
     this.lastGear = gear;
     this.lastThrottle = throttle;
     this.shiftDip = Math.max(0, this.shiftDip - dt);
 
-    // Smooth RPM tracking so pitch never steps or clicks
     const targetRpm = Math.max(0.05, Math.min(1.0, rpmNorm));
-    this.smoothedRpm += (targetRpm - this.smoothedRpm) * Math.min(1, dt * 16);
+    this.smoothedRpm += (targetRpm - this.smoothedRpm) * Math.min(1, dt * 15);
     const r = this.smoothedRpm;
 
-    // Natural non-linear pitch curve matching real engine acoustics
-    const pitchCurve = Math.pow(r, 0.92);
-    const baseRate = p.minRate + pitchCurve * (p.maxRate - p.minRate);
-    const rate = baseRate * (airborne ? 1.09 : 1.0) * (this.shiftDip > 0 ? 0.91 : 1.0) * (shockwave ? 1.06 : nitroActive ? 1.03 : 1.0);
+    const load = Math.max(0.10, throttle * 0.90 + (nitroActive ? 0.25 : 0));
+    const onAmt = Math.min(1.0, load * 1.15);
+    const offAmt = (throttle < 0.20 && speedKmh > 40) ? Math.min(0.85, (0.25 - throttle) * 3.2) : 0.0;
+    const pb = p.pitchBias * (airborne ? 1.07 : 1.0) * (this.shiftDip > 0 ? 0.92 : 1.0) * (shockwave ? 1.05 : nitroActive ? 1.02 : 1.0);
 
-    // Enable ONLY the active car's true microphone-recorded loop (zero multi-engine clashing!)
-    for (const [k, loop] of Object.entries(this.engineLoops)) {
-      if (!loop) continue;
-      if (k === p.loopKey) {
-        loop.src.playbackRate.setTargetAtTime(rate, now, 0.028);
-        loop.gain.gain.setTargetAtTime(1.0, now, 0.04);
-      } else {
-        loop.gain.gain.setTargetAtTime(0.0, now, 0.04);
+    // 4-zone equal-power crossfade inside ONE true car dyno bank (tight ±25% pitch per zone = ZERO buzz!)
+    const wIdle = triWeight(r, 0.08, 0.28);
+    const wLow  = triWeight(r, 0.34, 0.28);
+    const wMed  = triWeight(r, 0.62, 0.28);
+    const wHigh = Math.max(0, Math.min(1, (r - 0.62) / 0.30));
+
+    for (const [bankId, b] of Object.entries(this.banks)) {
+      const isMine = bankId === p.bank;
+      if (b.idle) {
+        if (isMine) b.idle.src.playbackRate.setTargetAtTime((0.86 + r * 0.80) * pb, now, 0.03);
+        b.idle.gain.gain.setTargetAtTime(isMine ? wIdle * 0.95 : 0, now, 0.04);
+      }
+      if (b.low) {
+        if (isMine) b.low.src.playbackRate.setTargetAtTime((0.76 + Math.max(0, r - 0.10) * 1.05) * pb, now, 0.03);
+        b.low.gain.gain.setTargetAtTime(isMine ? wLow * onAmt * 1.0 : 0, now, 0.04);
+      }
+      if (b.med) {
+        if (isMine) b.med.src.playbackRate.setTargetAtTime((0.76 + Math.max(0, r - 0.36) * 1.05) * pb, now, 0.03);
+        b.med.gain.gain.setTargetAtTime(isMine ? wMed * onAmt * 1.05 : 0, now, 0.04);
+      }
+      if (b.high) {
+        if (isMine) b.high.src.playbackRate.setTargetAtTime((0.78 + Math.max(0, r - 0.64) * 1.25) * pb, now, 0.03);
+        b.high.gain.gain.setTargetAtTime(isMine ? wHigh * onAmt * 1.12 : 0, now, 0.04);
+      }
+      if (b.off) {
+        if (isMine) b.off.src.playbackRate.setTargetAtTime((0.74 + r * 0.52) * pb, now, 0.035);
+        b.off.gain.gain.setTargetAtTime(isMine ? offAmt * 0.85 : 0, now, 0.05);
       }
     }
 
-    // Authentic throttle-load exhaust tone (muffled burble off-throttle -> wide-open scream on gas!)
-    const load = Math.max(0.18, throttle * 0.85 + (nitroActive ? 0.25 : 0));
-    const cutoffHz = 1150 + r * 3200 + load * 3400 + (nitroActive ? 1800 : 0);
-    this.throttleFilter.frequency.setTargetAtTime(cutoffHz, now, 0.035);
+    // Dynamic load filter & tunnel reverb
+    this.throttleFilter.frequency.setTargetAtTime(1900 + r * 3200 + load * 3000 + (nitroActive ? 1500 : 0), now, 0.04);
     this.tunnelWet.gain.setTargetAtTime(inTunnel ? 0.44 : 0.0, now, 0.14);
+    this.engineBus.gain.setTargetAtTime((0.46 + r * 0.28 + load * 0.28) * (this.shiftDip > 0 ? 0.65 : 1.0), now, 0.035);
 
-    // Engine volume grows dynamically with RPM + throttle load (like a real exhaust!)
-    const engVol = (0.36 + r * 0.32 + load * 0.34) * (this.shiftDip > 0 ? 0.62 : 1.0);
-    this.engineBus.gain.setTargetAtTime(engVol, now, 0.035);
-
-    // Road tire roll (drops completely to silence when wheels leave the asphalt!)
+    // Real road roll (silent in mid-air!)
     const spdNorm = Math.max(0, Math.min(1, speedKmh / 360));
     if (this.envLoops.roll) {
       this.envLoops.roll.src.playbackRate.setTargetAtTime(0.75 + spdNorm * 0.90, now, 0.07);
-      this.envLoops.roll.gain.gain.setTargetAtTime(airborne ? 0.0 : spdNorm * 0.28, now, 0.05);
+      this.envLoops.roll.gain.gain.setTargetAtTime(airborne ? 0.0 : spdNorm * 0.24, now, 0.05);
     }
 
-    // Airborne wind rush when jumping through the air!
+    // Airborne wind rush
     if (airborne) {
       this.windFilter.frequency.setTargetAtTime(320 + spdNorm * 420, now, 0.06);
       this.windGain.gain.setTargetAtTime(0.16 + spdNorm * 0.18, now, 0.06);
@@ -374,71 +401,29 @@ export class SoundEngine {
       this.windGain.gain.setTargetAtTime(0, now, 0.06);
     }
 
-    // Real recorded tire screech when drifting on asphalt
+    // Real asphalt tire screech on hard turns/drift
     if (this.envLoops.skid) {
       const skidVol = airborne ? 0 : Math.max(0, Math.min(0.42, driftAmount * 0.42));
-      this.envLoops.skid.src.playbackRate.setTargetAtTime(0.92 + driftAmount * 0.24, now, 0.05);
+      this.envLoops.skid.src.playbackRate.setTargetAtTime(0.92 + driftAmount * 0.22, now, 0.05);
       this.envLoops.skid.gain.gain.setTargetAtTime(skidVol, now, 0.05);
     }
 
-    // Subtle turbo spool whine on turbo cars
-    if (p.turbo > 0 && throttle > 0.25 && r > 0.25) {
-      this.turboOsc.frequency.setTargetAtTime(1900 + r * 3200 + (nitroActive ? 750 : 0), now, 0.05);
-      this.turboGain.gain.setTargetAtTime(0.024 * p.turbo * r * throttle, now, 0.05);
-    } else {
-      this.turboGain.gain.setTargetAtTime(0, now, 0.08);
+    // Real recorded turbo spool on turbocharged cars (GT-R R34/R35!)
+    if (this.envLoops.turbo) {
+      if (p.turbo > 0.1 && throttle > 0.25 && r > 0.22) {
+        this.envLoops.turbo.src.playbackRate.setTargetAtTime(0.75 + r * 0.85 + (nitroActive ? 0.20 : 0), now, 0.05);
+        this.envLoops.turbo.gain.gain.setTargetAtTime(0.24 * p.turbo * r * throttle, now, 0.05);
+      } else {
+        this.envLoops.turbo.gain.gain.setTargetAtTime(0, now, 0.08);
+      }
     }
 
-    // Nitro / Shockwave jet afterburner
+    // Nitro / Shockwave jet boost
     if (nitroActive) {
       this.nitroFilter.frequency.setTargetAtTime(shockwave ? 700 + r * 700 : 440 + r * 540, now, 0.05);
-      this.nitroGain.gain.setTargetAtTime(shockwave ? 0.34 : 0.20, now, 0.04);
+      this.nitroGain.gain.setTargetAtTime(shockwave ? 0.30 : 0.18, now, 0.04);
     } else {
       this.nitroGain.gain.setTargetAtTime(0, now, 0.08);
-    }
-  }
-
-  /**
-   * Short realistic exhaust backfire pop on high-RPM upshift / lift-off!
-   */
-  playExhaustPop(volume = 0.22) {
-    if (!this.ctx || this.muted || !this.noiseBuf) return;
-    const now = this.ctx.currentTime;
-    const pops = Math.random() < 0.5 ? 2 : 1;
-    for (let i = 0; i < pops; i++) {
-      const t = now + i * (0.045 + Math.random() * 0.035);
-      const src = this.ctx.createBufferSource();
-      src.buffer = this.noiseBuf;
-      const bp = this.ctx.createBiquadFilter();
-      bp.type = 'bandpass';
-      bp.frequency.value = 360 + Math.random() * 240;
-      bp.Q.value = 1.6;
-      const g = this.ctx.createGain();
-      g.gain.setValueAtTime(volume * (i === 0 ? 1 : 0.65), t);
-      g.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
-      src.connect(bp).connect(g).connect(this.compressor);
-      src.start(t);
-      src.stop(t + 0.06);
-    }
-  }
-
-  playTurboFlutter(volume = 0.16) {
-    if (!this.ctx || this.muted || !this.noiseBuf) return;
-    const now = this.ctx.currentTime;
-    for (let i = 0; i < 4; i++) {
-      const t = now + i * 0.046;
-      const src = this.ctx.createBufferSource();
-      src.buffer = this.noiseBuf;
-      const f = this.ctx.createBiquadFilter();
-      f.type = 'bandpass';
-      f.frequency.setValueAtTime(2650 - i * 310, t);
-      f.Q.value = 6.0;
-      const g = this.ctx.createGain();
-      g.gain.setValueAtTime(volume * Math.pow(0.74, i), t);
-      g.gain.exponentialRampToValueAtTime(0.001, t + 0.040);
-      src.connect(f).connect(g).connect(this.compressor);
-      src.start(t);
-      src.stop(t + 0.044);
     }
   }
 
@@ -450,7 +435,7 @@ export class SoundEngine {
     osc.frequency.setValueAtTime(160, now);
     osc.frequency.exponentialRampToValueAtTime(30, now + 0.46);
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.58, now);
+    g.gain.setValueAtTime(0.55, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
     osc.connect(g).connect(this.compressor);
     osc.start(now);
@@ -458,57 +443,35 @@ export class SoundEngine {
   }
 
   playJumpLaunch() {
-    this._playOneShot('shift_1', 0.42, 1.32);
+    this._playOneShot('real_shift', 0.38, 1.25, null, 0.18);
   }
 
   /**
-   * Multi-layered realistic car landing impact:
-   * 1) Heavy suspension bottom-out bass thump (sub punch + low-passed real impact)
-   * 2) Secondary suspension rebound thud 95ms later
-   * 3) Brief rubber tire touchdown chirp as spinning wheels bite asphalt
-   * 4) Subtle metallic chassis scrape on hard landings
+   * Authentic recorded car landing impact using real_bump.wav (suspension slam) + sub weight + tire touchdown chirp!
    */
   playLandingThud(strength = 1.0) {
     if (!this.ctx || this.muted) return;
-    const s = Math.max(0.45, Math.min(1.25, strength));
+    const s = Math.max(0.5, Math.min(1.25, strength));
     const now = this.ctx.currentTime;
 
-    // 1. Heavy low-passed chassis/tire slam
-    this._playOneShot('crash_thud', 0.85 * s, 0.72, 340);
-    this._playOneShot('crash_big', 0.62 * s, 0.78, 220, 0.34);
+    // 1. Real 48kHz recorded car suspension bump!
+    this._playOneShot('real_bump', 0.95 * s, 0.92 + (1 - s) * 0.12);
+    this._playOneShot('crash_thud', 0.55 * s, 0.72, 320);
 
-    // 2. Deep physical suspension compression punch (110Hz -> 34Hz)
+    // 2. Deep chassis weight sub punch + shock rebound
     const sub = this.ctx.createOscillator();
     sub.type = 'sine';
-    sub.frequency.setValueAtTime(112, now);
-    sub.frequency.exponentialRampToValueAtTime(34, now + 0.22);
+    sub.frequency.setValueAtTime(98, now);
+    sub.frequency.exponentialRampToValueAtTime(32, now + 0.22);
     const subG = this.ctx.createGain();
-    subG.gain.setValueAtTime(0.68 * s, now);
-    subG.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+    subG.gain.setValueAtTime(0.52 * s, now);
+    subG.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
     sub.connect(subG).connect(this.compressor);
     sub.start(now);
-    sub.stop(now + 0.28);
+    sub.stop(now + 0.27);
 
-    // 3. Secondary shock-absorber rebound bump (~95ms after first hit)
-    const reb = this.ctx.createOscillator();
-    reb.type = 'sine';
-    reb.frequency.setValueAtTime(78, now + 0.095);
-    reb.frequency.exponentialRampToValueAtTime(42, now + 0.24);
-    const rebG = this.ctx.createGain();
-    rebG.gain.setValueAtTime(0.001, now);
-    rebG.gain.setValueAtTime(0.28 * s, now + 0.095);
-    rebG.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
-    reb.connect(rebG).connect(this.compressor);
-    reb.start(now + 0.09);
-    reb.stop(now + 0.26);
-
-    // 4. Short rubber tire grip chirp on asphalt touchdown!
-    this._playOneShot('tire_skid', 0.36 * s, 1.12, 2600, 0.17);
-
-    // 5. Subtle underside scrape if dropping hard
-    if (s > 0.78) {
-      this._playOneShot('crash_crunch', 0.22 * s, 0.85, 1600, 0.14);
-    }
+    // 3. Real asphalt tire touchdown chirp as spinning wheels grip the road!
+    this._playOneShot('real_skid', 0.38 * s, 1.10, 2600, 0.18);
   }
 
   playPickup(gold = false) {
